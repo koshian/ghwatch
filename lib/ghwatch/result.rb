@@ -79,8 +79,9 @@ module Ghwatch
         the reporter, does not count. An issue filedByGhwatch is a problem a reviewer found
         while reviewing a PR; filing it decided nothing. Use skip when a maintainer declined it. A deferred issue
         is intentionally waiting for a future dependency or event and should not ask the
-        human to repeat a decision already recorded. followup means implementation is not
-        the next action, but ghwatch should continue watching for a response or verification.
+        human to repeat a decision already recorded; a parent or tracking issue whose child
+        issues are still open is deferred, since it waits for them. followup means the
+        issue's own work is done, and only a person's verification or reply is left to watch for.
         close means nothing is left to do or watch: a parent or tracking issue whose child
         issues are all closed as completed (see referenced), or one a maintainer said is done
         or may be closed. ghwatch then closes it with comment, which says briefly why it is

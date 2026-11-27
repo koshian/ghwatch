@@ -407,8 +407,8 @@ class TriageScreeningTest < Minitest::Test
     states = {368 => {"number" => 368, "kind" => "issue", "state" => "closed", "closedAs" => "completed"},
               369 => {"number" => 369, "kind" => "issue", "state" => "open"}}
     assert_empty closing_triage(issue(367, body: "Children: #368, #369"), states)
-    assert_equal "followup", @state.assessment(367)[:status]
-    assert_includes @log.string, "keeping it as followup"
+    assert_equal "deferred", @state.assessment(367)[:status], "it waits for its open child"
+    assert_includes @log.string, "keeping it deferred until they are"
 
     setup
     parent = issue(367, body: "Children: #368, #369")

@@ -33,7 +33,8 @@ has accepted its direction. Do not mark an issue blocked merely because it is di
 
 An issue can be finished without a task of its own: a parent issue whose child issues
 have all been completed, or one a maintainer declared done. Mark such an issue close so
-ghwatch closes it, instead of keeping it as followup.
+ghwatch closes it, instead of keeping it as followup. While some of its child issues are
+still open, a parent issue is deferred: it waits for them, not for a person.
 
 When a human answer is truly needed, make the requested comment concise and specific. Ask
 only for information that materially changes the next action. When possible, offer concrete

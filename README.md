@@ -560,12 +560,13 @@ The triage role classifies issues as:
 - `ready` — autonomous implementation can start now
 - `blocked` — a human answer is required now
 - `discussion` — a maintainer must first decide whether and how to do it
-- `deferred` — intentionally waiting for a future dependency/event
-- `followup` — no new implementation now, but human verification or another response is worth watching
+- `deferred` — intentionally waiting for a future dependency/event, including a parent issue
+  whose child issues are still open
+- `followup` — the issue's own work is done, and only a person's verification or reply is worth watching
 - `skip` — not actionable for ghwatch
 - `close` — nothing left to do or watch, such as a parent issue whose child issues are all
   completed; ghwatch closes it with a note. It does so only when every issue it mentions is
-  closed as completed, or a maintainer wrote the last comment; otherwise it stays `followup`
+  closed as completed, or a maintainer wrote the last comment; otherwise it stays `deferred`
 
 Triage runs at the end of every poll, once everything that could run has run and what is
 left waits for CI or a person, and only while a worker slot is free: issues are looked for

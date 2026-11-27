@@ -186,8 +186,8 @@ module Ghwatch
             @log.info("[issue-#{number}] closed by triage: #{reason}")
           else
             @log.info("[issue-#{number}] triage would close it, but neither are all its mentioned issues closed " \
-              "nor did a maintainer have the last word; keeping it as followup")
-            status = "followup"
+              "nor did a maintainer have the last word; keeping it deferred until they are")
+            status = "deferred"
             reason = "close declined by ghwatch: #{reason}"
             comment = nil
           end
