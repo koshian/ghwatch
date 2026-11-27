@@ -307,6 +307,29 @@ class TriageScreeningTest < Minitest::Test
     assert_equal "ready", @state.assessment(1)[:status]
   end
 
+  def test_an_issue_whose_wait_ended_since_it_was_judged_goes_to_the_llm
+    @github.issues = {1 => issue(1, body: "Start after #5 is closed"), 2 => issue(2, body: "Start after #6 is closed")}
+    now = Time.now.to_i
+    closed = {5 => now - 600, 6 => now - 7200}
+    @github.define_singleton_method(:reference) do |number|
+      {"number" => number, "kind" => "issue", "state" => "closed", "closedAs" => "completed",
+       "closedAt" => Time.at(closed.fetch(number)).utc.iso8601}
+    end
+    [1, 2].each do |number|
+      @state.save_assessment(number, status: "deferred", reason: "waits for an open issue", comment: nil, signature: "old")
+      @state.backdate(number, 3600)
+    end
+    client = Client.new(1 => ["deferred", 0.98], 2 => ["deferred", 0.98])
+    roles = Roles.new { |numbers| assessed(numbers, status: "ready") }
+    triage(roles, client).run
+
+    assert_equal [2], client.calls, "#5 closed after the last assessment, #6 before it"
+    candidates = JSON.parse(roles.contexts.first[/Candidates:\n(.*)\z/m, 1])
+    assert_equal [1], candidates.map { |candidate| candidate["number"] }
+    assert_equal "ready", @state.assessment(1)[:status]
+    assert_includes @log.string, "#5 closed since the last assessment"
+  end
+
   def test_the_llm_is_told_whether_what_an_issue_waits_for_is_done
     @github.issues = {370 => issue(370, body: "Wait for #364 to be merged")}
     @github.define_singleton_method(:reference) { |number| {"number" => number, "kind" => "pull_request", "state" => "merged"} }

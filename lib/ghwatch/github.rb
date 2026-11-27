@@ -101,7 +101,8 @@ module Ghwatch
       pull = item["pull_request"]
       state = (pull && pull["merged_at"]) ? "merged" : item["state"]
       {"number" => number, "kind" => pull ? "pull_request" : "issue", "title" => item["title"], "state" => state,
-       "closedAs" => (!pull && item["state"] == "closed") ? item["state_reason"] : nil}.compact
+       "closedAs" => (!pull && item["state"] == "closed") ? item["state_reason"] : nil,
+       "closedAt" => (state == "open") ? nil : ((pull && pull["merged_at"]) || item["closed_at"])}.compact
     end
 
     def issue_comments(number)

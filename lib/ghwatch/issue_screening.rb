@@ -19,7 +19,8 @@ module Ghwatch
       "instructions" => "Which option describes what should happen next with the GitHub issue in `issue`? " \
         "Only comments whose authorIsMaintainer is true can approve, decline or decide anything. " \
         "`open_pull_requests` lists the pull requests that are still open (not merged). " \
-        "`referenced` gives the current state of the issues and pull requests the issue mentions as #N. " \
+        "`referenced` gives the current state of the issues and pull requests the issue mentions as #N, " \
+        "with when each was closed or merged. " \
         "Comments are oldest first; `new` marks the ones posted since the issue was last assessed. " \
         "A maintainer's later comment overrides what the body or earlier comments say.",
       "criteria" => {
@@ -68,6 +69,13 @@ module Ghwatch
 
         state = state_for(issue, open_pull_requests, previous[number])
         next if JSON.generate(state).bytesize > MAX_STATE_BYTES
+        # What the issue waited for may have ended since it was judged; the
+        # model tends to keep such an issue waiting, so the LLM judges it.
+        if (ended = ended_since(state["referenced"], previous[number])).any?
+          @log.info("[issue-#{number}] #{ended.map { |item| "##{item["number"]}" }.join(", ")} closed since the last " \
+            "assessment; leaving it to the LLM")
+          next
+        end
 
         response = client.evaluate(state: state, questions: {"status" => STATUS_QUESTION})
         answer = response.dig("answers", "status") || {}
@@ -88,6 +96,19 @@ module Ghwatch
     end
 
     private
+
+    # Mentioned issues and PRs closed or merged after the last assessment.
+    def ended_since(referenced, previous)
+      return [] unless previous
+
+      assessed_at = previous[:updated_at].to_i
+      Array(referenced).select do |item|
+        closed_at = item["closedAt"]
+        closed_at && Time.parse(closed_at).to_i > assessed_at
+      rescue ArgumentError
+        false
+      end
+    end
 
     def min_confidence
       @config.screening.fetch("min_confidence", 0.8).to_f
