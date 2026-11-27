@@ -6,8 +6,11 @@ module Ghwatch
   # a model cannot tell whether the wait is over. One instance serves one
   # triage run, so each mention is looked up once.
   class IssueReferences
-    MAX = 10
+    MAX = 30
     MENTION = /(?<![\w\/&])#(\d+)\b/
+    # A task list item, `- [ ] #N` or `- [x] #N`: in a parent issue these
+    # name the child issues it waits for, so they are looked up first.
+    TASK_ITEM = /^\s*[-*+]\s+\[[ xX]\]/
 
     # lookup: number -> state of the issue or PR #number.
     def initialize(lookup:, log: Log.new)
@@ -18,7 +21,8 @@ module Ghwatch
 
     def for(issue, comments: Array(issue["comments"]))
       text = ([issue["body"]] + comments.map { |comment| comment["body"] }).join("\n")
-      numbers = text.scan(MENTION).flatten.map(&:to_i).uniq - [issue["number"]]
+      tasks = text.each_line.grep(TASK_ITEM).join
+      numbers = (tasks.scan(MENTION) + text.scan(MENTION)).flatten.map(&:to_i).uniq - [issue["number"]]
       numbers.first(MAX).filter_map do |number|
         @cache.fetch(number) { @cache[number] = lookup(number) }
       end

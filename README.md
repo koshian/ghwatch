@@ -596,7 +596,8 @@ up on the next idle poll. It runs in up to three stages and skips work it has al
    key (`TYPESAFE_API_KEY` by default) is missing or the call fails, everything goes on.
    Screening is off by default because the API is paid and needs a key.
 3. The triage role (an LLM, with model fallbacks as for any role) judges the rest. It is
-   given the same states of what each issue mentions as `#N`.
+   given the same states of what each issue mentions as `#N`. Up to 30 mentions are looked
+   up per issue, task list items (`- [ ] #N`, such as a parent issue's children) first.
 
 To plan work by milestone, list the ones to work on now in `triage.active_milestones`. An
 Issue in any other milestone is left for later: triage does not read it, so it never starts,
