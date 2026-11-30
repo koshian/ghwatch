@@ -158,6 +158,13 @@ class ReworkHistoryTest < Minitest::Test
   def test_reviewers_wait_for_the_test_build_they_start
     contract = Ghwatch::Result.contract_for("reviewer")
     assert_includes contract, "Never\ncancel a run you have not seen fail"
-    assert_includes contract, "never write that a build will\nfollow later"
+    assert_includes contract, "never write that a build will follow later"
+  end
+
+  def test_a_person_is_not_asked_to_build_from_source_when_there_is_a_test_build
+    contract = Ghwatch::Result.contract_for("reviewer")
+    assert_includes contract, "Commands\nto build it from source are a test subject only for a project without a test build"
+    assert_includes contract, "never ask the person to build it themselves"
+    assert_includes Ghwatch::Result.contract_for("test_judge"), "A maintainer's instruction on how checks may be asked"
   end
 end

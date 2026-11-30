@@ -312,11 +312,15 @@ module Ghwatch
         can make from images; take the screenshots under Xvfb and list them in screenshots,
         and do not ask for a test build or say how to start one. human_check run: the person
         has to run it (real hardware, IME, HiDPI, their own setup); screenshots may still
-        show what to expect. Ask for a run only with a test subject: a finished build's link,
-        a build in test_build_runs, or commands to build it; never write that a build will
-        follow later. ghwatch publishes the screenshots and appends them, numbered in
-        order, to body and reporter_message, so refer to them by number and say what to look
-        at in each. Keep secrets (passwords, tokens, private server names) out of them.
+        show what to expect. Ask for a run only with a test subject: a finished build's link
+        or a build in test_build_runs; never write that a build will follow later. Commands
+        to build it from source are a test subject only for a project without a test build.
+        When its test build cannot make what the check needs (a feature or platform it
+        leaves out), never ask the person to build it themselves: answer the check with
+        screenshots if they can, otherwise return waiting_for_human_input saying what the
+        test build lacks, and put that support in new_issues. ghwatch publishes the
+        screenshots and appends them, numbered in order, to body and reporter_message, so
+        refer to them by number and say what to look at in each. Keep secrets (passwords, tokens, private server names) out of them.
         For waiting_for_human_test, include test_preparation and make body a self-contained
         request with the tested commit, what was verified, what remains, how to obtain and
         start the test subject (not for a screenshot check), and steps with expected results.
@@ -326,7 +330,8 @@ module Ghwatch
         requests (waiting_for_human_input) continue to ask for a reply on the PR.
         While a person is being waited on, ghwatch removes the review workspace and ignored
         build outputs in the task worktree. Human instructions must use a CI/test-build link
-        or include the commands to build the test subject, not point at files there.
+        (or, without a test build, the commands to build the test subject), not point at
+        files there.
         When all required checks are verified and the change is acceptable,
         return merge rather than asking for redundant human testing.
       TEXT
@@ -366,6 +371,9 @@ module Ghwatch
         screenshots and show them, start or rebuild the test build), or could not answer
         because the request had no usable build: you cannot, but the reviewer can, so the PR
         goes back to review with their reply; do not ask them again or promise it yourself.
+        A maintainer's instruction on how checks may be asked (only a test build or
+        screenshots, not building from source) is delegated too: the reviewer rewrites the
+        request to follow it; never rewrite it yourself as incomplete.
         Use retry only when the answer cannot be read now, for example an attachment that
         fails to download.
 

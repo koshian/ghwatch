@@ -509,7 +509,12 @@ they have to run it, it asks as above. ghwatch publishes the reviewer's screensh
 commit holding only the images, on a new branch named after `github.screenshot_branch_prefix`
 (default `ghwatch-assets/`; empty turns this off), and appends them, numbered and linked to
 that commit, to both the PR review and the request. A screenshot check whose screenshots
-cannot be published is not sent; the review runs again.
+cannot be published is not sent; the review runs again. A person is asked to run only a test
+build (or, in a project without one, to build it from commands). When the test build cannot
+make what the check needs, such as a feature it leaves out, the reviewer answers it with
+screenshots if they can, and otherwise asks a person what to do and files the missing support
+as an issue. A maintainer's reply about how checks may be asked goes back to the reviewer,
+which writes the request again.
 
 Missing development-environment packages use reviewer `waiting_for_human_input` rather
 than worker rework or human testing. The PR request lists verified package names, their

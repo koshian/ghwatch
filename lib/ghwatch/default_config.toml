@@ -107,7 +107,7 @@ prompt = "deep_reviewer.md"
 
 [[roles.deep_reviewer.models]]
 runner = "codex"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 fallback_on = ["capacity", "quota"]
 
 [[roles.deep_reviewer.models]]
