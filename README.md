@@ -473,11 +473,17 @@ the tested SHA, commands, observations and evidence paths. Human requests are li
 checks the reviewer cannot perform. Reviewers may start CI or test-build workflows for the
 PR commit, so a missing test build does not by itself send the PR back to the worker.
 
+Reviewers start test builds only for a person's check or for measurements the issue asks for
+(build time, package size). They measure once the PR has no blocking findings, and reuse an
+earlier round's numbers when nothing since changes what is built. A check left for a person is
+reported under its own heading, not as a blocking finding.
+
 A reviewer that needs a person to run a test build starts it and does not wait for it: it
 returns the request with the build's Actions run ids, and the task waits in
 `waiting_for_test_build`. A thread of its own looks at those runs, so it is not held up by an
-agent running meanwhile. The first look comes after the workflow's usual time (the median of
-its last ten successful runs, queueing included; five minutes when there are none), then
+agent running meanwhile. The first look comes once the workflow's usual time (the median of
+its last ten successful runs, queueing included; five minutes when there are none) has passed
+since the build started, then
 every 30 seconds. When the build succeeds, ghwatch posts the reviewer's request with links to
 the run and its artifacts. When it fails, or runs three times its usual time (at least 30
 minutes), the PR goes back to the reviewer, which reads why. A push or a person's comment in

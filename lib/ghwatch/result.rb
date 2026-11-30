@@ -228,7 +228,9 @@ module Ghwatch
 
         In body, sort what is wrong or risky into three groups: blocking (caused by this PR,
         or a completion condition not met); existing problems and out of scope; and
-        non-blocking. Put each existing or out-of-scope problem worth fixing in new_issues as
+        non-blocking. A check left for a person is not a finding: when it is all that keeps
+        the PR from merging, say so under a heading of its own (waiting for a person's check),
+        not under blocking. Put each existing or out-of-scope problem worth fixing in new_issues as
         well, written for the issue's readers: what happens, steps to reproduce, the code
         involved, and why it is outside this PR. ghwatch files them and links them in the
         review; do not file them yourself. First search the open issues (gh issue list
@@ -259,6 +261,11 @@ module Ghwatch
         those they asked for or used in earlier replies, or the ones the check is about; when
         that is unknown, every platform the project's test build offers. A comment by a person
         while the build runs sends the PR back to you, so you can start the build they need.
+        Start a test build only for a person's check or for measurements the issue asks for
+        (build time, package size). Measure in a round without blocking findings: rework
+        after it would make the numbers stale. Reuse an earlier round's measurements when
+        nothing since changes what is built (dependencies, features, build scripts), and
+        name the commit they came from.
 
         For development-environment blockers such as missing OS packages, use
         waiting_for_human_input, not changes_requested or waiting_for_human_test. In body,

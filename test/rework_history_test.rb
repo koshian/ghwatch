@@ -161,6 +161,13 @@ class ReworkHistoryTest < Minitest::Test
     assert_includes contract, "never write that a build will follow later"
   end
 
+  def test_a_check_left_for_a_person_is_not_listed_as_blocking_and_measurements_wait_for_the_code
+    contract = Ghwatch::Result.contract_for("reviewer")
+    assert_includes contract, "A check left for a person is not a finding"
+    assert_includes contract, "Measure in a round without blocking findings"
+    assert_includes contract, "Reuse an earlier round's measurements"
+  end
+
   def test_a_person_is_not_asked_to_build_from_source_when_there_is_a_test_build
     contract = Ghwatch::Result.contract_for("reviewer")
     assert_includes contract, "Commands\nto build it from source are a test subject only for a project without a test build"

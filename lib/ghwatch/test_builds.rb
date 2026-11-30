@@ -24,11 +24,16 @@ module Ghwatch
     end
 
     # When to look first and when to give up, from how long the runs'
-    # workflows usually take, queueing included.
+    # workflows usually take, queueing included. Both count from when the
+    # runs started, not from now: the reviewer may have worked on for a
+    # while after starting them.
     def plan(run_ids)
-      wait = run_ids.map { |id| usual_seconds(id) }.max || DEFAULT_WAIT
+      runs = run_ids.map { |id| @github.workflow_run(id) }
+      wait = runs.filter_map { |run| usual_seconds(run) }.max || DEFAULT_WAIT
       now = @clock.call
-      {"runs" => run_ids, "check_at" => now + wait, "deadline" => now + [wait * DEADLINE_FACTOR, MIN_DEADLINE].max}
+      started = [runs.filter_map { |run| created_at(run) }.min || now, now].min
+      {"runs" => run_ids, "check_at" => [started + wait, now].max,
+       "deadline" => started + [wait * DEADLINE_FACTOR, MIN_DEADLINE].max}
     end
 
     def status(run_ids)
@@ -42,8 +47,13 @@ module Ghwatch
 
     private
 
-    def usual_seconds(run_id)
-      run = @github.workflow_run(run_id)
+    def created_at(run)
+      Time.parse(run["created_at"]).to_i if run["created_at"]
+    rescue ArgumentError
+      nil
+    end
+
+    def usual_seconds(run)
       spans = @github.successful_workflow_runs(run["workflow_id"], limit: SAMPLES).filter_map do |earlier|
         next unless earlier["created_at"] && earlier["updated_at"]
 

@@ -111,6 +111,21 @@ class TestBuildTest < Minitest::Test
     assert_includes @github.comments.last.last, "Please try SCRAM.\n\n**Test build**"
   end
 
+  def test_the_wait_counts_from_when_the_build_started
+    @github.history = [span(12), span(10), span(11)]
+    @github.runs[42]["created_at"] = Time.at(@now - 8 * 60).utc.iso8601
+    review
+    assert_equal @now + 3 * 60, @task.metadata.dig("test_build", "check_at"), "the reviewer worked on for 8 minutes"
+    assert_equal @now - 8 * 60 + 3 * 11 * 60, @task.metadata.dig("test_build", "deadline")
+
+    @task = Ghwatch::Task.for_issue(657, branch: "c", worktree: nil)
+    @task.pr_number = 664
+    @task.state = "waiting_for_review"
+    @github.runs[42]["created_at"] = Time.at(@now - 20 * 60).utc.iso8601
+    review
+    assert_equal @now, @task.metadata.dig("test_build", "check_at"), "a build past its usual time is looked at now"
+  end
+
   def test_without_earlier_runs_the_first_look_is_after_five_minutes
     review
     assert_equal @now + 5 * 60, @task.metadata.dig("test_build", "check_at")
