@@ -179,8 +179,10 @@ A task waiting for a person, or for its merge, goes back to the worker when the 
 required checks fail (once per PR head), with the failed check names as the reason; the
 pending question is dropped, since it is asked again after the rework if still needed.
 
-Labels are synchronized on task saves and each cycle, including existing waiting tasks
-after restart. Only the known state labels are replaced; other labels remain intact.
+Labels are synchronized on task saves and each poll, including existing waiting tasks
+after restart. A poll reads the open Issues and the open PRs updated on GitHub since the
+last poll (in a few listing calls), and writes only labels that differ. Closed Issues are not
+read. Only the known state labels are replaced; other labels remain intact.
 An active task takes precedence over completed tasks for the same Issue. API failures
 warn and retry on later synchronization without discarding saved task state.
 Set `github.status_labels = false` to disable synchronization; existing labels remain.

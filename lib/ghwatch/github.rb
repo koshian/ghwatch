@@ -70,6 +70,14 @@ module Ghwatch
       !active.empty? && !title.nil? && !active.include?(title)
     end
 
+    # Open issues and PRs updated at or after a time (all of them without
+    # one), with their labels.
+    def open_items_updated_since(time)
+      path = "repos/#{repo_name}/issues?state=open&per_page=100"
+      path += "&since=#{Time.at(time).utc.iso8601}" if time
+      gh_api_paginated(path)
+    end
+
     def viewer_login
       @viewer_login ||= gh_api("user").fetch("login")
     end

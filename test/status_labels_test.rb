@@ -8,14 +8,22 @@ class StatusLabelsTest < Minitest::Test
     attr_reader :calls
     attr_accessor :fail
 
-    attr_accessor :open
+    attr_accessor :open, :updated
+    attr_reader :since
 
     def initialize
       @calls = []
       @open = []
+      @updated = []
+      @since = []
     end
 
     def open_issues = @open
+
+    def open_items_updated_since(time)
+      @since << time
+      @updated
+    end
 
     def sync_issue_state_label(number, **options)
       raise "permission denied" if fail
@@ -74,6 +82,44 @@ class StatusLabelsTest < Minitest::Test
 
       state.save_assessment(3, status: "followup", reason: "verify", comment: nil, signature: "t", at: 300)
       assert_equal [3, "ghwatch:followup"], github.calls.last
+    end
+  end
+
+  def test_only_issues_updated_since_the_last_sync_are_looked_at_besides_open_ones
+    Dir.mktmpdir do |directory|
+      state = Ghwatch::StateStore.new(File.join(directory, "state.sqlite3"))
+      github = Github.new
+      state.status_labels = nil
+      100.times do |number|
+        task = Ghwatch::Task.for_issue(number + 1, branch: "issue-#{number + 1}", worktree: nil)
+        task.state = "done"
+        state.save_task(task)
+      end
+      active = Ghwatch::Task.for_issue(200, branch: "issue-200", worktree: nil)
+      active.pr_number = 201
+      active.state = "waiting_for_review"
+      state.save_task(active)
+      labels = Ghwatch::StatusLabels.new(state: state, github: github, config: Ghwatch::Config.new({}))
+      github.open = [{"number" => 200, "labels" => [{"name" => "ghwatch:waiting-for-review"}]}]
+      github.updated = [{"number" => 200, "labels" => [{"name" => "ghwatch:waiting-for-review"}]},
+        {"number" => 201, "labels" => [{"name" => "ghwatch:implementing"}]}]
+
+      labels.sync_all
+      assert_equal [[201, "ghwatch:waiting-for-review"]], github.calls,
+        "only a changed PR is written; the closed issues of finished tasks are never read"
+      assert_equal [nil], github.since, "the first sync looks at every open one"
+
+      github.calls.clear
+      github.updated = []
+      labels.sync_all
+      assert_empty github.calls
+      assert_in_delta Time.now.to_i - Ghwatch::StatusLabels::SINCE_MARGIN, github.since.last, 5
+
+      # After a restart, an active task's PR not updated since is labelled once.
+      restarted = Ghwatch::StatusLabels.new(state: state, github: github, config: Ghwatch::Config.new({}))
+      restarted.sync_all
+      assert_equal [[201, "ghwatch:waiting-for-review"]], github.calls
+      refute_nil github.since.last
     end
   end
 

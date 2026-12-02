@@ -45,20 +45,37 @@ module Ghwatch
       @later = {}
     end
 
+    # How far back the next look for updated issues reaches before the last
+    # one, so a clock off by a little misses nothing.
+    SINCE_MARGIN = 5 * 60
+
+    # Open issues come with their labels, and of the PRs only those updated on
+    # GitHub since the last sync are looked at: ghwatch labels its own changes
+    # as they happen, and a person's label edit updates the PR. Closed issues
+    # are never looked at; reading each task's issue on its own every poll
+    # made hundreds of calls.
     def sync_all
       return unless @config.status_labels?
 
-      @synced.clear
+      started = Time.now
       @handed_off.clear
       @later.clear
       tasks = @state.tasks
-      open_issues.each do |issue|
+      open = open_issues
+      open.each do |issue|
         @handed_off[issue["number"]] = Github.hands_off?(issue, viewer: -> { @github.viewer_login })
         @later[issue["number"]] = Github.later_milestone?(issue, active: @config.active_milestones)
         sync_issue_number(issue["number"], current: issue["labels"])
       end
-      tasks.filter_map(&:issue_number).uniq.each { |number| sync_issue_number(number) }
-      tasks.select(&:pr_number).reject(&:done?).group_by(&:pr_number).each_value { |group| sync_pull_request(group.last) }
+      updated = updated_issues
+      return unless updated
+
+      tasks.select(&:pr_number).reject(&:done?).group_by(&:pr_number).each_value do |group|
+        sync_pull_request(group.last, current: updated[group.last.pr_number]&.fetch("labels", nil))
+      end
+      @state.set_setting(SYNCED_AT, started.to_i - SINCE_MARGIN)
+      seconds = Time.now - started
+      @log.info("status labels took #{seconds.round}s (#{open.size} open issues, #{updated.size} updated)") if seconds >= 30
     end
 
     def sync_assessment(number)
@@ -76,6 +93,8 @@ module Ghwatch
 
     private
 
+    SYNCED_AT = "status_labels_synced_at"
+
     def open_issues
       @github.open_issues
     rescue => e
@@ -83,11 +102,22 @@ module Ghwatch
       []
     end
 
+    # Open issues and PRs updated since the last sync, by number; nil when
+    # GitHub could not be read, so the next sync looks as far back again.
+    def updated_issues
+      since = @state.setting(SYNCED_AT)&.to_i
+      @github.open_items_updated_since(since).to_h { |item| [item["number"], item] }
+    rescue => e
+      @log.warn("could not list updated issues for status labels: #{e.message}")
+      nil
+    end
+
     # current: the issue's labels when already known, to skip a write that
-    # would change nothing.
+    # would change nothing. Without them, an issue this process labelled the
+    # same way is left alone.
     def sync_issue_number(number, current: nil)
       label, color, description = issue_label(number)
-      return if @synced.key?(number) && @synced[number] == label
+      return if current.nil? && @synced.key?(number) && @synced[number] == label
 
       names = current&.map { |item| item.is_a?(Hash) ? item["name"] : item }
       unless names && (names & MANAGED) == [label].compact
@@ -124,7 +154,7 @@ module Ghwatch
 
     def task_label(state) = [LABELS.fetch(state), color_for(state), "ghwatch task state: #{state}"]
 
-    def sync_pull_request(task)
+    def sync_pull_request(task, current: nil)
       previous = @labelled_prs[task.id]
       # A task that moved to another PR (or lost its PR) leaves the old one.
       label_pull_request(previous, nil) if previous && previous != task.pr_number
@@ -132,14 +162,20 @@ module Ghwatch
       return unless task.pr_number
 
       active = @state.tasks.reverse.find { |candidate| candidate.pr_number == task.pr_number && !candidate.done? }
-      label_pull_request(task.pr_number, PR_STATES[(active || task).state])
+      label_pull_request(task.pr_number, PR_STATES[(active || task).state], current: current)
     end
 
-    def label_pull_request(number, status)
+    def label_pull_request(number, status, current: nil)
       key = "pr-#{number}"
-      return if @synced.key?(key) && @synced[key] == status
+      label = status && LABELS.fetch(status)
+      if current
+        names = current.map { |item| item.is_a?(Hash) ? item["name"] : item }
+        return @synced[key] = status if (names & MANAGED) == [label].compact
+      elsif @synced.key?(key) && @synced[key] == status
+        return
+      end
 
-      @github.sync_issue_state_label(number, label: status && LABELS.fetch(status), managed_labels: MANAGED,
+      @github.sync_issue_state_label(number, label: label, managed_labels: MANAGED,
         color: color_for(status.to_s), description: "ghwatch task state: #{status}")
       @synced[key] = status
     rescue => e
