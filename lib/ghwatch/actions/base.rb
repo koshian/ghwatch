@@ -37,6 +37,17 @@ module Ghwatch
         task.attempts += 1
         task.last_model = outcome.signature
         log_outcome(task, outcome)
+        record_effort(task, outcome)
+      end
+
+      # What the issue's work took, to compare with its estimate later.
+      def record_effort(task, outcome)
+        seconds = outcome.respond_to?(:seconds) && outcome.seconds
+        return unless task.issue_number && seconds
+
+        @state.add_effort(task.issue_number, role: outcome.role.to_s, seconds: seconds, pr_number: task.pr_number)
+      rescue => e
+        @log.warn("[#{task.id}] could not record the effort: #{e.message}")
       end
 
       # One line per role run, so the log says what each run decided.

@@ -31,6 +31,14 @@ class TriageScreeningTest < Minitest::Test
     def last_closed_issue_at = @closed_at
 
     def reference(number) = {"number" => number, "kind" => "issue", "state" => "open"}
+
+    def labels = @labels ||= []
+
+    def sync_issue_state_label(number, label:, **) = labels << [number, label]
+
+    def comments = @comments ||= []
+
+    def post_issue_comment(number, body, **) = comments << [number, body]
   end
 
   class State
@@ -45,10 +53,17 @@ class TriageScreeningTest < Minitest::Test
 
     def assessment(number) = @assessments[number]
 
-    def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil)
+    def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil,
+      size: nil, size_basis: nil)
+      previous = @assessments[number] || {}
       @assessments[number] = {status: status, reason: reason, comment: comment,
-                              issue_signature: signature, issue_updated_at: issue_updated_at, updated_at: at}
+                              issue_signature: signature, issue_updated_at: issue_updated_at, updated_at: at,
+                              size: size || previous[:size], size_basis: size ? size_basis : previous[:size_basis]}
     end
+
+    def start_estimate(number, size:, basis:) = (@estimates ||= {})[number] ||= {size: size, basis: basis}
+
+    def estimate(number) = (@estimates ||= {})[number]
 
     def touch_assessment(number, signature:, issue_updated_at:)
       @assessments[number].merge!(issue_signature: signature, issue_updated_at: issue_updated_at)
@@ -184,6 +199,27 @@ class TriageScreeningTest < Minitest::Test
     assert_operator @state.assessment(1)[:updated_at], :<=, github.merged_at
     triage(roles, client).run
     assert_equal [1, 2, 3, 1, 2, 3], client.calls
+  end
+
+  def test_triage_estimates_the_size_labels_it_and_keeps_a_13_from_starting
+    client = Client.new(1 => ["ready", 0.99], 2 => ["ready", 0.99], 3 => ["ready", 0.99])
+    roles = Roles.new do |numbers|
+      {"assessments" => [
+        {"issue" => 1, "status" => "ready", "reason" => "clear", "size" => 3, "size_basis" => "one dialog"},
+        {"issue" => 2, "status" => "ready", "reason" => "clear", "size" => 13, "size_basis" => "four areas",
+         "comment" => "- [ ] PR 1: settings\n- [ ] PR 2: log view"},
+        {"issue" => 3, "status" => "ready", "reason" => "clear", "size" => 40}
+      ]}
+    end
+    triage(roles, client).tap { |t| def t.available_worker_slots = 2 }.run
+
+    assert_equal [3, "one dialog"], @state.assessment(1).values_at(:size, :size_basis)
+    assert_equal "discussion", @state.assessment(2)[:status], "a 13 waits for a split"
+    assert_nil @state.assessment(3)[:size], "a size off the scale is not kept"
+    assert_equal [[1, "size:3"], [2, "size:13"]], @github.labels
+    assert_equal [[2, "- [ ] PR 1: settings\n- [ ] PR 2: log view"]], @github.comments, "the split is proposed"
+    assert_equal [1, 3], @state.started
+    assert_equal({size: 3, basis: "one dialog"}, @state.estimate(1))
   end
 
   def test_ready_issues_start_oldest_first_whoever_the_model_selects

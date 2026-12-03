@@ -71,6 +71,10 @@ class PrIdentityTest < Minitest::Test
     end
 
     def task(id) = tasks.find { |task| task.id == id }
+
+    def estimate(number) = nil
+
+    def add_effort(number, **) = nil
   end
 
   class Action

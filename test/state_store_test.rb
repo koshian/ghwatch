@@ -35,8 +35,8 @@ class StateStoreTest < Minitest::Test
       assert_nil state.assessment(3)[:issue_updated_at]
       state.save_assessment(4, status: "ready", reason: "r", comment: nil, signature: "s", at: 5, issue_updated_at: "t1")
       state.touch_assessment(4, signature: "s2", issue_updated_at: "t2")
-      assert_equal({status: "ready", reason: "r", comment: nil, issue_signature: "s2", issue_updated_at: "t2", updated_at: 5},
-        state.assessment(4))
+      assert_equal({status: "ready", reason: "r", comment: nil, issue_signature: "s2", issue_updated_at: "t2", updated_at: 5,
+      size: nil, size_basis: nil}, state.assessment(4))
     end
   end
 end

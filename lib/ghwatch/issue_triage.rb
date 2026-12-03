@@ -173,6 +173,14 @@ module Ghwatch
           comment = nil
         end
 
+        size = Estimates.size(assessment["size"])
+        size_basis = assessment["size_basis"]&.to_s
+        # Too large for one PR: it waits for a maintainer to agree on a split.
+        if status == "ready" && size && size >= Estimates::SPLIT
+          @log.info("[issue-#{number}] triage estimated size #{size}; it must be split before work starts")
+          status = "discussion"
+        end
+
         # Waiting for an answer to nothing never ends; the issue is judged
         # again next time instead.
         if QUESTION_STATUSES.include?(status) && comment.to_s.strip.empty?
@@ -210,9 +218,18 @@ module Ghwatch
           comment: comment,
           signature: @github.issue_content_signature(issue),
           at: assessed_at,
-          issue_updated_at: issue["updatedAt"]
+          issue_updated_at: issue["updatedAt"],
+          size: size,
+          size_basis: size_basis
         )
+        label_size(number, size) if size && size != previous&.fetch(:size, nil)
       end
+    end
+
+    def label_size(number, size)
+      Estimates.label_size(@github, number, size)
+    rescue => e
+      @log.warn("[issue-#{number}] could not label size #{size}: #{e.message}")
     end
 
     # A model's word alone does not close an issue: everything it mentions
@@ -247,6 +264,8 @@ module Ghwatch
       task.retry_at = Time.now.to_i
       task.metadata["started_at"] = Time.now.to_i
       @state.save_task(task)
+      assessment = @state.assessment(number)
+      @state.start_estimate(number, size: assessment&.fetch(:size, nil), basis: assessment&.fetch(:size_basis, nil))
       @log.info("[#{task.id}] selected for implementation")
     rescue => e
       @log.error("could not start issue ##{number}: #{e.message}")

@@ -160,7 +160,7 @@ module Ghwatch
       TEXT
     end
 
-    def finalizer(task:, issue:, pull_request:)
+    def finalizer(task:, issue:, pull_request:, estimate: nil)
       <<~TEXT
         The implementation phase is over or the pull request has merged. Verify whether the
         related issue is actually resolved and whether any promised human verification is still
@@ -174,6 +174,9 @@ module Ghwatch
 
         Pull request snapshot:
         #{JSON.pretty_generate(compact_pull_request(pull_request))}
+
+        Effort on this issue so far:
+        #{Estimates.summary(estimate)}
       TEXT
     end
 

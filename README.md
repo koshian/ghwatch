@@ -635,6 +635,23 @@ filter, instead of putting them in front of a maintainer (the default, `"discuss
 A blocked issue may receive a concise clarification request. ghwatch avoids reposting the same
 blocker when the reason and question have not changed.
 
+### Size estimates
+
+Triage estimates how much work each issue with work left takes, all its PRs together, as a
+developer would spend it, on 1, 2, 3, 5, 8 and 13: 1 is done right away, 5 takes about half a
+day (5 to 6 hours), and 13 is too large for one PR. The numbers between them are kept for when
+it cannot choose. The estimate goes on the issue as a `size:N` label; a maintainer may change
+the label, and triage keeps it unless the issue's scope changes. A 13 never starts: it becomes
+`discussion`, with a proposed split into PRs as a task list.
+
+An issue keeps the estimate it was first started with. ghwatch adds up the time each agent
+role spent on it and the PRs it took, across all of them. When the finalizer closes the issue,
+it judges on the same scale what the work turned out to be, and ghwatch labels it `actual:N`
+and `estimate:hit`, `estimate:under` (it took more) or `estimate:over` (it took less). Closed
+issues can then be searched by estimate and outcome, for example
+`is:closed label:size:3 label:estimate:under`. The estimates, effort and outcomes are also kept
+in the state database's `estimates` table.
+
 ## Pull requests
 
 When `review_all_open_prs = true`, ghwatch also creates review tasks for open non-draft pull

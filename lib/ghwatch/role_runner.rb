@@ -2,7 +2,11 @@
 
 module Ghwatch
   class RoleRunner
-    Outcome = Data.define(:success, :role, :runner, :model, :data, :error_kind, :error, :raw_output) do
+    # seconds: how long the agents ran, fallbacks included, for measuring
+    # how much work an issue took.
+    Outcome = Data.define(:success, :role, :runner, :model, :data, :error_kind, :error, :raw_output, :seconds) do
+      def initialize(seconds: nil, **fields) = super
+
       def success?
         success
       end
@@ -30,6 +34,8 @@ module Ghwatch
       role_config = @config.role(role)
       prompt = @prompt_store.compose(role, context: context)
       last_outcome = nil
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      elapsed = -> { (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round }
 
       role_config.models.each_with_index do |target, index|
         runner = build_runner(target.runner)
@@ -60,7 +66,8 @@ module Ghwatch
               data: data,
               error_kind: nil,
               error: nil,
-              raw_output: invocation.output
+              raw_output: invocation.output,
+              seconds: elapsed.call
             )
           rescue Result::ProtocolError => e
             last_outcome = failure(role, target, "protocol", e.message, invocation.output)
@@ -82,7 +89,9 @@ module Ghwatch
         @log.warn("[#{role}] #{target.runner}:#{target.model} failed with #{last_outcome.error_kind}; trying fallback")
       end
 
-      last_outcome || Outcome.new(
+      return last_outcome.with(seconds: elapsed.call) if last_outcome
+
+      Outcome.new(
         success: false,
         role: role.to_s,
         runner: nil,

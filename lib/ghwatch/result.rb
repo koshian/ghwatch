@@ -63,11 +63,21 @@ module Ghwatch
               "status": "ready|blocked|discussion|deferred|followup|skip|close",
               "concern": "value|harmful|architecture|other, only for discussion",
               "reason": "short factual reason",
-              "comment": "human-facing clarification request, discussion points, closing note, or null"
+              "comment": "human-facing clarification request, discussion points, closing note, or null",
+              "size": 5,
+              "size_basis": "one line: what makes it this size"
             }
           ]
         }
         #{END_MARKER}
+
+        Give size and size_basis for every issue that has work left to do (all but close
+        and skip).
+        #{Estimates::SCALE.strip}
+        An issue's size:N label is its current estimate, possibly set by a maintainer: keep
+        it unless the issue's scope changed. Never mark a size 13 issue ready: make it
+        discussion, and in comment propose how to split it, as a task list of PRs, each
+        with its scope, its order, and how it will be checked.
 
         A blocked issue needs human information or a human decision now; its comment asks for
         it, repeating an earlier question that is still unanswered. Once the answers needed
@@ -408,9 +418,19 @@ module Ghwatch
           "status": "done|not_resolved|waiting_for_human_input|waiting_for_human_test|retry",
           "close_issue": true,
           "comment": "completion note, question, or test request",
+          "actual_size": 5,
+          "actual_basis": "one line: what the work turned out to take, and why it differs from the estimate",
           "reason": "short reason"
         }
         #{END_MARKER}
+
+        With done and close_issue, judge the size the issue's work turned out to be, from the
+        effort the context reports (agent time, rounds, pull requests) and the merged
+        changes, on the scale triage estimated with:
+        #{Estimates::SCALE.strip}
+        Judge what the work took, not the estimate: agents spend their time differently from
+        a developer, so weigh what was done (scope, rounds of rework, checks a person had to
+        make) rather than converting agent minutes alone.
 
         comment is posted on the issue, for every status but retry.
 

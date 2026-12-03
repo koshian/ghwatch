@@ -60,7 +60,10 @@ module Ghwatch
 
     # issue_updated_at: the issue's updatedAt when it was read, so triage can
     # tell from the issue list alone that nothing happened since.
-    def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil)
+    # size: triage's estimate of the work (see Estimates); nil keeps the one
+    # saved before, as when screening settles an issue.
+    def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil,
+      size: nil, size_basis: nil)
       row = {
         issue_number: number,
         status: status,
@@ -70,6 +73,7 @@ module Ghwatch
         issue_updated_at: issue_updated_at,
         updated_at: at
       }
+      row.merge!(size: size, size_basis: size_basis) if size
 
       if @db[:issue_assessments].where(issue_number: number).first
         @db[:issue_assessments].where(issue_number: number).update(row)
@@ -83,6 +87,50 @@ module Ghwatch
     # The issue was read again and nothing triage judges by had changed.
     def touch_assessment(number, signature:, issue_updated_at:)
       @db[:issue_assessments].where(issue_number: number).update(issue_signature: signature, issue_updated_at: issue_updated_at)
+    end
+
+    # The estimate an issue was started with, what its work took, and how
+    # big that turned out to be: one row per issue, however many PRs it took.
+    def estimate(number)
+      row = @db[:estimates].where(issue_number: number).first
+      row && row.merge(effort: JSON.parse(row[:effort_json] || "{}"))
+    end
+
+    def estimates
+      @db[:estimates].order(:issue_number).all.map { |row| row.merge(effort: JSON.parse(row[:effort_json] || "{}")) }
+    end
+
+    # The first start counts: an issue that needs another PR keeps the
+    # estimate it was started with.
+    def start_estimate(number, size:, basis:, at: Time.now.to_i)
+      return if @db[:estimates].where(issue_number: number).first
+
+      @db[:estimates].insert(issue_number: number, size: size, basis: basis, started_at: at, effort_json: "{}")
+    end
+
+    # Adds an agent run to the issue's effort: seconds and runs per role, and
+    # the PRs worked on.
+    def add_effort(number, role:, seconds:, pr_number: nil)
+      transaction do
+        row = @db[:estimates].where(issue_number: number).first
+        unless row
+          @db[:estimates].insert(issue_number: number, started_at: Time.now.to_i, effort_json: "{}")
+          row = @db[:estimates].where(issue_number: number).first
+        end
+        effort = JSON.parse(row[:effort_json] || "{}")
+        (effort["seconds"] ||= {})[role] = effort["seconds"].fetch(role, 0) + seconds.to_i
+        (effort["runs"] ||= {})[role] = effort["runs"].fetch(role, 0) + 1
+        effort["pull_requests"] = (Array(effort["pull_requests"]) | [pr_number]).sort if pr_number
+        @db[:estimates].where(issue_number: number).update(effort_json: JSON.generate(effort))
+      end
+    end
+
+    def complete_estimate(number, actual_size:, actual_basis:, verdict:, at: Time.now.to_i)
+      unless @db[:estimates].where(issue_number: number).first
+        @db[:estimates].insert(issue_number: number, effort_json: "{}")
+      end
+      @db[:estimates].where(issue_number: number)
+        .update(actual_size: actual_size, actual_basis: actual_basis, verdict: verdict, completed_at: at)
     end
 
     def setting(key)
@@ -141,6 +189,25 @@ module Ghwatch
         @db.alter_table(:issue_assessments) { add_column :issue_updated_at, String }
       end
 
+      unless @db[:issue_assessments].columns.include?(:size)
+        @db.alter_table(:issue_assessments) do
+          add_column :size, Integer
+          add_column :size_basis, String, text: true
+        end
+      end
+
+      @db.create_table?(:estimates) do
+        Integer :issue_number, primary_key: true
+        Integer :size
+        String :basis, text: true
+        Integer :started_at
+        String :effort_json, text: true, null: false, default: "{}"
+        Integer :actual_size
+        String :actual_basis, text: true
+        String :verdict
+        Integer :completed_at
+      end
+
       @db.create_table?(:settings) do
         String :key, primary_key: true
         String :value, text: true
@@ -154,7 +221,9 @@ module Ghwatch
         comment: row[:comment],
         issue_signature: row[:issue_signature],
         issue_updated_at: row[:issue_updated_at],
-        updated_at: row[:updated_at]
+        updated_at: row[:updated_at],
+        size: row[:size],
+        size_basis: row[:size_basis]
       }
     end
   end

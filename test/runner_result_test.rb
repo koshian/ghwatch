@@ -65,6 +65,7 @@ class RunnerResultTest < Minitest::Test
 
           assert outcome.success?, message
           assert_equal "gpt-6-luna", outcome.model
+          refute_nil outcome.seconds, "the time both runs took"
           command.verify
         end
       end
