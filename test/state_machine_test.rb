@@ -16,6 +16,8 @@ class StateMachineTest < Minitest::Test
     def close_pull_request(number, comment:) = @calls << [:close, number]
 
     def delete_branch(branch) = @calls << [:delete, branch]
+
+    def post_issue_comment(number, body, kind:, model_signature: nil) = @calls << [:comment, number, kind]
   end
 
   class Worktrees
@@ -93,7 +95,7 @@ class StateMachineTest < Minitest::Test
       "pr_changed" => "waiting_for_review", "retry" => "same", "failed" => "same"
     },
     "merge" => {
-      "pr_changed" => "waiting_for_review", "pending" => "same", "manual" => "same",
+      "pr_changed" => "waiting_for_review", "pending" => "same", "manual" => "same", "no_merge" => "same",
       "refused" => "waiting_for_human_input", "checks_failed" => "waiting_for_human_input",
       "merged" => "finalizing"
     },
@@ -255,6 +257,20 @@ class StateMachineTest < Minitest::Test
     task.metadata["resume_state"] = "changes_requested"
     @machine.react(task, {"reply" => {question: {}, replies: []}})
     assert_equal "waiting_for_review", task.state, "the answer goes to the reviewer"
+  end
+
+  def test_a_no_merge_pr_closed_by_a_person_ends_the_task_instead_of_opening_another
+    task = task_in(:merge)
+    @machine.react(task, {"pr_closed" => {no_merge: true, pr_number: 9}})
+    assert task.done?
+    assert_includes @github.calls, [:comment, 7, "no-merge-closed"]
+    assert_includes @worktrees.calls, :cleanup
+
+    task = task_in(:review)
+    @github.calls.clear
+    @machine.react(task, {"pr_closed" => {no_merge: false, pr_number: 9}})
+    assert_equal "implementing", task.state, "any other PR closed unmerged is opened again"
+    assert_empty @github.calls
   end
 
   def test_tasks_without_an_issue_end_with_their_pr_and_keep_its_number

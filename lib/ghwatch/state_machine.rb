@@ -38,6 +38,7 @@ module Ghwatch
     #   :resume                  the state the human wait interrupted
     #   :finalizing_or_done      finalizing; done for a task without an issue
     #   :implementing_or_done    implementing; done for a task without an issue
+    #   :reopen_unless_kept      implementing, as above; done for a no-merge PR
     #   :continuing_or_keep      continuing; unchanged for a task without an issue
     #   :review_unless_draft     waiting_for_review unless the PR is a draft
     #   :review_or_continuing    waiting_for_review if a PR exists, else continuing
@@ -82,7 +83,8 @@ module Ghwatch
       rework_review: "rework: the latest review",
       count_rework: "count a rework round",
       count_continue: "count a `continue`",
-      reset_rounds: "reset the rework and `continue` counts"
+      reset_rounds: "reset the rework and `continue` counts",
+      note_kept_pr: "for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees"
     }.freeze
 
     RESULTS = {
@@ -135,6 +137,7 @@ module Ghwatch
         "pr_changed" => rule("waiting_for_review", :run_now),
         "pending" => rule(nil, :retry_after_checks),
         "manual" => rule(nil, :retry_later),
+        "no_merge" => rule(nil, :retry_later),
         "refused" => rule("waiting_for_human_input", :start_wait, resume: "waiting_for_review"),
         "checks_failed" => rule("waiting_for_human_input", :start_wait, resume: "waiting_for_review"),
         "merged" => rule(:finalizing_or_done, :cleanup_review, :run_now)
@@ -183,6 +186,7 @@ module Ghwatch
       ["merge", "pr_changed"] => "The PR changed after the review",
       ["merge", "pending"] => "Checks still running, or GitHub has not computed mergeability",
       ["merge", "manual"] => "`auto_merge` is off; wait for a person to merge",
+      ["merge", "no_merge"] => "The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it",
       ["merge", "refused"] => "GitHub refused the merge; ask on the PR with the reason",
       ["merge", "checks_failed"] => "Checks failed again after ghwatch reran them once for this head; ask on the PR",
       ["finalizer", "not_merged"] => "The PR is not merged after all",
@@ -223,12 +227,12 @@ module Ghwatch
         finalizing: rule("done", :clear_wait, :hand_off, :cleanup)
       }],
       ["pr_closed", "PR closed unmerged", {
-        worker: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now),
-        review: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now),
-        checking: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now),
-        build: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now),
-        merge: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now),
-        wait_work: rule(:implementing_or_done, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :run_now)
+        worker: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        review: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        checking: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        build: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        merge: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        wait_work: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now)
       }],
       ["pr_missing", "PR not found", {
         review: rule(:continuing_or_keep, :retry_later),
@@ -375,6 +379,7 @@ module Ghwatch
       when :resume then "the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews)"
       when :finalizing_or_done then "`finalizing` (no issue: `done`)"
       when :implementing_or_done then "`implementing` (no issue: `done`)"
+      when :reopen_unless_kept then "`implementing` (no issue, or a `ghwatch:no-merge` PR: `done`)"
       when :continuing_or_keep then "`continuing` (no issue: unchanged)"
       when :review_unless_draft then "`waiting_for_review` (draft: unchanged)"
       when :review_or_continuing then "`waiting_for_review` (no PR: `continuing`)"
@@ -475,6 +480,21 @@ module Ghwatch
       task
     end
 
+    # A no-merge PR served its purpose: triage reads on the issue that it
+    # closed on purpose, and judges what is left (usually a decision).
+    def note_kept_pr(task, context)
+      return unless context[:no_merge]
+
+      @worktrees&.cleanup(task)
+      return unless task.issue_number
+
+      @github.post_issue_comment(task.issue_number, <<~TEXT, kind: "no-merge-closed", model_signature: "ghwatch")
+        PR ##{context[:pr_number]} was labelled `#{Github::NO_MERGE_LABEL}` and has been closed without merging, as intended. ghwatch opens no other PR for it; this issue is judged again with what it records.
+      TEXT
+    rescue => e
+      @log.warn("[#{task.id}] could not note the closed no-merge PR: #{e.message}")
+    end
+
     def target(task, to, context)
       case to
       when nil, String then to
@@ -484,6 +504,7 @@ module Ghwatch
         (task.metadata["review_only"] && WORKER_STATES.include?(resume)) ? "waiting_for_review" : resume
       when :finalizing_or_done then (task.issue_number || task.worktree) ? "finalizing" : "done"
       when :implementing_or_done then task.issue_number ? "implementing" : "done"
+      when :reopen_unless_kept then (task.issue_number && !context[:no_merge]) ? "implementing" : "done"
       when :continuing_or_keep then task.issue_number ? "continuing" : nil
       when :review_unless_draft then context[:draft] ? nil : "waiting_for_review"
       when :review_or_continuing then context[:pull_request] ? "waiting_for_review" : "continuing"
@@ -520,6 +541,7 @@ module Ghwatch
       when :record_pr then task.pr_number = context.fetch(:pr_number)
       when :cleanup_review then @worktrees&.cleanup_review(task)
       when :cleanup then @worktrees&.cleanup(task)
+      when :note_kept_pr then note_kept_pr(task, context)
       when :abandon_pr then abandon_pull_request(task)
       # The PR is not reviewed or picked up again; its branch stays on GitHub.
       when :hand_off then task.metadata["handed_off"] = true

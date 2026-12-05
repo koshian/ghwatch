@@ -40,6 +40,18 @@ module Ghwatch
         record_effort(task, outcome)
       end
 
+      # A PR that is only for a test build or a measurement, as the issue or a
+      # maintainer said: ghwatch never merges it.
+      def mark_no_merge(task, data)
+        return unless data["no_merge"] == true && task.pr_number
+
+        @github.add_issue_label(task.pr_number, Github::NO_MERGE_LABEL, color: "b60205",
+          description: "ghwatch never merges this PR; close it when it has served its purpose")
+        @log.info("[#{task.id}] PR ##{task.pr_number} is not to be merged; labelled #{Github::NO_MERGE_LABEL}")
+      rescue => e
+        @log.warn("[#{task.id}] could not label PR ##{task.pr_number} #{Github::NO_MERGE_LABEL}: #{e.message}")
+      end
+
       # What the issue's work took, to compare with its estimate later.
       def record_effort(task, outcome)
         seconds = outcome.respond_to?(:seconds) && outcome.seconds

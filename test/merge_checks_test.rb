@@ -29,6 +29,12 @@ class MergeChecksTest < Minitest::Test
     def rerun_failed_checks(pr) = @reruns << pr["headRefOid"]
 
     def merge_pull_request(number, method:) = raise("must not merge")
+
+    def post_pr_comment(number, body, kind:, model_signature: nil) = @comments << [number, kind]
+
+    def labels = @labels ||= []
+
+    def add_issue_label(number, label, **) = labels << [number, label]
   end
 
   class HumanChannel
@@ -60,6 +66,29 @@ class MergeChecksTest < Minitest::Test
       checks_poll_interval: 60)
     @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: config, state: Struct.new(:x) { def save_task(task) = task }.new,
       github: @github, roles: nil, context_builder: nil, human_channel: @human, log: Ghwatch::Log.new(StringIO.new))
+  end
+
+  def test_a_no_merge_pr_is_never_merged_and_says_so_once_per_head
+    @github.pr["labels"] = [{"name" => "ghwatch:no-merge"}]
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state
+    assert_equal [[5, "no-merge"]], @github.comments
+    assert_in_delta Time.now.to_i + 600, @task.retry_at, 2, "it waits for a person to close it"
+    @reviewer.attempt_merge(@task)
+    assert_equal [[5, "no-merge"]], @github.comments, "said once for this head"
+    @github.pr["headRefOid"] = "h2"
+    @reviewer.attempt_merge(@task)
+    assert_equal 2, @github.comments.size
+  end
+
+  def test_a_result_saying_the_pr_is_not_to_be_merged_labels_it
+    @reviewer.send(:mark_no_merge, @task, {"no_merge" => true})
+    @reviewer.send(:mark_no_merge, @task, {"no_merge" => false})
+    @reviewer.send(:mark_no_merge, @task, {})
+    assert_equal [[5, "ghwatch:no-merge"]], @github.labels
+    assert_includes Ghwatch::Result.contract_for("worker"), "Set no_merge to true when the issue or a maintainer says"
+    assert_includes Ghwatch::Result.contract_for("reviewer"), "do not ask for specification or documentation updates"
   end
 
   def test_an_approved_pr_with_failed_checks_reruns_them_once_then_asks

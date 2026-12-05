@@ -76,6 +76,7 @@ module Ghwatch
           raise "worker reported review readiness but the PR still has conflicts" if pull_request["mergeable"] == "CONFLICTING"
 
           task.pr_number = pull_request.fetch("number")
+          mark_no_merge(task, data)
           task.metadata["test_preparation"] = data["test_preparation"]
           task.metadata["human_test_request"] = (data["status"] == "waiting_for_human_test") ? data.fetch("question") : nil
           return if unready_handoff(task, pull_request, outcome)

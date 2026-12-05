@@ -114,6 +114,7 @@ module Ghwatch
           "pr": 123,
           "question": "human-facing question, for waiting_for_human_input",
           "summary": "for the PR: what you changed and why, which review points or failed checks it answers, and what you verified",
+          "no_merge": false,
           "test_preparation": {
             "commit": "full tested commit SHA",
             "verified": ["checks you performed and their results"],
@@ -132,6 +133,11 @@ module Ghwatch
         saying what you found and what you recommend, written for the issue's readers;
         ghwatch posts it on the issue and a person decides. Use waiting_for_human_input, with
         a complete question, for information, decisions or access you cannot obtain yourself.
+
+        Set no_merge to true when the issue or a maintainer says the PR is not to be merged
+        (it exists only for a test build or a measurement, and is closed afterwards); ghwatch
+        labels it #{Github::NO_MERGE_LABEL} and never merges it. Keep such a PR to what that
+        purpose needs: no specification or documentation updates, and no polish for a merge.
 
         Whenever you pushed to the PR, write summary for the reviewers and maintainers who
         read the PR: what changed and why, how it answers each review point or failed check of
@@ -186,6 +192,7 @@ module Ghwatch
           "test_build_runs": [123456789],
           "new_issues": [{"title": "issue title", "body": "what happens, steps to reproduce, the code involved, and why it is outside this PR"}],
           "issue": 123,
+          "no_merge": false,
           "test_preparation": {
             "commit": "full tested commit SHA",
             "verified": ["checks performed and their results"],
@@ -204,6 +211,14 @@ module Ghwatch
           "reason": "short internal reason"
         }
         #{END_MARKER}
+
+        A PR labelled #{Github::NO_MERGE_LABEL} (see its labels) is never merged: it exists for a
+        test build or a measurement and is closed afterwards. Set no_merge to true when the
+        issue or a maintainer says so of an unlabelled PR, and ghwatch labels it. Review such
+        a PR for whether it serves that purpose without harming anything else (security, data,
+        the regular build); do not ask for specification or documentation updates or polish
+        for a merge, and do not block on findings that matter only once merged. When it
+        serves its purpose, return merge: ghwatch then waits for a person to close it.
 
         With changes_requested, fill rework: main_problem_solved tells whether the problem
         the issue describes is solved by the PR as it stands, apart from the points raised.

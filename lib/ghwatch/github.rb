@@ -43,6 +43,13 @@ module Ghwatch
     # A maintainer hands an issue or PR to someone else by labelling it or by
     # assigning it to another account; ghwatch then leaves it alone.
     HANDS_OFF_LABEL = "ghwatch:hands-off"
+    # A PR made only for a test build or a measurement: ghwatch never merges
+    # it, and a person closes it when it has served its purpose.
+    NO_MERGE_LABEL = "ghwatch:no-merge"
+
+    def self.no_merge?(item)
+      item.is_a?(Hash) && Array(item["labels"]).any? { |label| (label.is_a?(Hash) ? label["name"] : label) == NO_MERGE_LABEL }
+    end
 
     # viewer: the account ghwatch works as, asked only when the item has
     # assignees.

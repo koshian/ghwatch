@@ -167,6 +167,13 @@ removing its worktrees but leaving the PR and its branch for them to take over. 
 Issue carries none of ghwatch's status labels. Removing the mark makes the Issue a triage
 candidate again; a PR of a stopped task stays out of review.
 
+A PR made only for a test build or a measurement carries `ghwatch:no-merge`. A maintainer may
+add it, and a worker or reviewer adds it when the Issue or a maintainer says the PR is not to
+be merged. ghwatch never merges such a PR: reviews judge only whether it serves its purpose
+safely, without asking for specification updates or polish, and once it passes, ghwatch says
+so on the PR and waits. When a person closes it, the task ends instead of opening another PR,
+and a note on the Issue lets triage judge what is left.
+
 Open PRs that ghwatch works on carry a label from the same set: `implementing` (draft),
 `changes-requested` (the worker is reworking it), `waiting-for-review`, `waiting-for-test-build`,
 `ready-to-merge`,

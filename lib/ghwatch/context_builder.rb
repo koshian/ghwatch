@@ -306,6 +306,7 @@ module Ghwatch
         "number", "title", "state", "url", "isDraft", "body", "headRefName", "headRefOid", "baseRefName",
         "updatedAt", "mergedAt", "mergeable", "reviewDecision"
       ).merge(
+        "labels" => Array(pr["labels"]).map { |label| label.is_a?(Hash) ? label["name"] : label },
         "closingIssues" => Array(pr["closingIssuesReferences"]).map { |ref| ref["number"] },
         "checks" => Array(pr["statusCheckRollup"]).map { |check| check.slice("name", "workflowName", "status", "conclusion") },
         "reviews" => Array(pr["reviews"]).map do |review|

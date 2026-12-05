@@ -114,6 +114,7 @@ module Ghwatch
 
       def merge_result(task, snapshot, pull_request)
         return "pr_changed" if task.last_review_signature != snapshot.review_signature
+        return keep_unmerged(task, pull_request) if Github.no_merge?(pull_request)
         return "manual" unless @config.auto_merge?
 
         checks_ready = !@config.reviewer_requires_green_checks? || @github.checks_green?(pull_request)
@@ -129,6 +130,20 @@ module Ghwatch
         end
         task.last_error = nil
         "merged"
+      end
+
+      # A no-merge PR that passed review and its checks: say so once per head
+      # and leave closing it to a person.
+      def keep_unmerged(task, pull_request)
+        head = pull_request["headRefOid"]
+        return "no_merge" if task.metadata["no_merge_noted"] == head
+
+        body = <<~TEXT
+          This PR is labelled `#{Github::NO_MERGE_LABEL}`: it passed review, and ghwatch will not merge it. Close it once it has served its purpose (for example when the measurement is done); ghwatch then ends its work on it without opening another PR.
+        TEXT
+        @github.post_pr_comment(task.pr_number, body, kind: "no-merge", model_signature: "ghwatch")
+        task.metadata["no_merge_noted"] = head
+        "no_merge"
       end
 
       def checks_failed?(pull_request)
@@ -269,6 +284,7 @@ module Ghwatch
 
         role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
         remember_reviewed_head(task, pull_request, role) unless data["status"] == "retry"
+        mark_no_merge(task, data)
         case data["status"]
         when "merge"
           post_review_body(task, data["body"], outcome, kind: "review-ok")

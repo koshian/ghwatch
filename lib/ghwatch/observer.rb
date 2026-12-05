@@ -53,7 +53,7 @@ module Ghwatch
       if pull_request["mergedAt"]
         events["pr_merged"] = {}
       elsif pull_request["state"] == "CLOSED"
-        events["pr_closed"] = {}
+        events["pr_closed"] = {no_merge: Github.no_merge?(pull_request), pr_number: pull_request["number"]}
       end
       events["pr_found"] = {pr_number: pull_request["number"], draft: pull_request["isDraft"]} if task.pr_number.nil?
       return unless pull_request["state"] == "OPEN"
