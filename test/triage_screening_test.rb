@@ -31,7 +31,7 @@ class TriageScreeningTest < Minitest::Test
     def last_closed_issue_at = @closed_at
 
     def reference(number)
-      state, closed_as = closed[number] ? ["closed", "completed"] : ["open", nil]
+      state, closed_as = closed[number] ? ["closed", (closed[number] == true) ? "completed" : closed[number]] : ["open", nil]
       {"number" => number, "kind" => "issue", "state" => state, "closedAs" => closed_as}.compact
     end
 
@@ -290,6 +290,37 @@ class TriageScreeningTest < Minitest::Test
     triage(roles, client).run
 
     assert_equal [1], @github.closed_issues, "#9 is open, but it is not one of the parts"
+  end
+
+  # Whatever a model would say: one that read it as ready would redo the parts.
+  def test_a_split_issue_whose_parts_are_completed_is_closed_without_asking_a_model
+    plan = {"body" => "- [ ] #5\n- [ ] #6\n\n<!-- ghwatch:split-plan:x -->"}
+    @github.issues = {1 => issue(1).merge("comments" => [plan])}
+    @github.closed.merge!(5 => true, 6 => true)
+    client = Client.new(1 => ["ready", 0.9])
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "ready", "reason" => "do it", "size" => 3}]} }
+    triage(roles, client).run
+
+    assert_equal [1], @github.closed_issues
+    assert_equal "close", @state.assessment(1)[:status]
+    assert_empty roles.calls
+    assert_empty client.calls
+    assert_empty @state.started
+  end
+
+  # A part closed as not planned: a person decides whether the issue is done.
+  def test_a_split_issue_with_a_part_not_completed_is_never_worked_on_again
+    plan = {"body" => "- [ ] #5\n- [ ] #6\n\n<!-- ghwatch:split-plan:x -->"}
+    @github.issues = {1 => issue(1).merge("comments" => [plan])}
+    @github.closed.merge!(5 => true, 6 => "not_planned")
+    client = Client.new(1 => ["ready", 0.5])
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "ready", "reason" => "do the rest", "size" => 3}]} }
+    triage(roles, client).run
+
+    assert_empty @github.closed_issues
+    assert_equal "deferred", @state.assessment(1)[:status]
+    assert_includes @state.assessment(1)[:reason], "split into #5, #6"
+    assert_empty @state.started
   end
 
   def test_ready_issues_start_oldest_first_whoever_the_model_selects

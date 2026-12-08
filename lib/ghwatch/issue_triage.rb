@@ -52,6 +52,7 @@ module Ghwatch
 
       @log.info("triage: #{changed.size} changed issue(s); #{unchanged.size} kept as assessed")
       references = IssueReferences.new(lookup: ->(number) { @github.reference(number) }, log: @log)
+      changed = close_finished_splits(changed, references)
       changed = screen(changed, previous, references)
 
       unless changed.empty?
@@ -189,6 +190,16 @@ module Ghwatch
           comment = nil
         end
 
+        # A split issue is done by its parts; working on it again would redo
+        # them. Parts closed without being completed leave it to a person.
+        if START_STATUSES.include?(status) && split_parts(issue).any?
+          @log.info("[issue-#{number}] triage said #{status}, but it is split and not all its parts are completed; deferred")
+          status = "deferred"
+          reason = "split into #{split_parts(issue).map { |part| "##{part}" }.join(", ")}; closed once they are all " \
+            "completed, or as a maintainer decides: #{reason}"
+          comment = nil
+        end
+
         # Waiting for an answer to nothing never ends; the issue is judged
         # again next time instead.
         if QUESTION_STATUSES.include?(status) && comment.to_s.strip.empty?
@@ -239,6 +250,37 @@ module Ghwatch
     rescue => e
       @log.warn("[issue-#{number}] could not label size #{size}: #{e.message}")
     end
+
+    def split_parts(issue) = Github.split_plan_parts(Github.split_plan(issue["comments"]))
+
+    # A split issue whose parts are all completed is closed here, whatever a
+    # model would say: one that reads it as ready would redo the parts.
+    # Returns the issues left to judge.
+    def close_finished_splits(issues, references)
+      issues.reject do |issue|
+        parts = split_parts(issue)
+        next false if parts.empty?
+
+        completed = references.for(issue).select { |item| item["state"] == "closed" && item["closedAs"] == "completed" }
+          .map { |item| item["number"] }
+        next false unless (parts - completed).empty?
+
+        number = issue["number"]
+        list = parts.map { |part| "##{part}" }.join(", ")
+        comment = japanese? ? "分けた Issue (#{list}) がすべて完了したので、この Issue を閉じます。" :
+          "The issues this one was split into (#{list}) are all completed, so this issue is closed."
+        @github.close_issue(number, comment: comment, model_signature: "ghwatch")
+        @log.info("[issue-#{number}] closed: its parts #{list} are all completed")
+        @state.save_assessment(number, status: "close", reason: "its parts #{list} are all completed", comment: nil,
+          signature: @github.issue_content_signature(issue), at: assessed_at, issue_updated_at: issue["updatedAt"])
+        true
+      rescue => e
+        @log.warn("[issue-#{issue["number"]}] could not close it after its parts: #{e.message}")
+        false
+      end
+    end
+
+    def japanese? = @config.respond_to?(:human_language) && @config.human_language.to_s.start_with?("ja")
 
     # A split issue waits for its parts, and a part for the parts it depends
     # on, as their issues say now. A part that depends on its parent waits

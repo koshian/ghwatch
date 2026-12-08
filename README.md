@@ -678,7 +678,9 @@ the parent, and the plan is posted on the parent as a task list.
 The plan and the parts are kept on GitHub only, and can be edited there: the worker and
 reviewer of a part are given the parent's plan as it reads at the time. Triage starts a part
 once what it depends on is closed, keeps the parent deferred while a part in the plan is open,
-and closes it once they are all completed. The parent's estimate is labelled
+and closes it itself, without asking a model, once they are all completed. A parent is never
+worked on again: when a part is closed as not planned, it stays deferred until a maintainer
+replies on it or edits the plan. The parent's estimate is labelled
 `estimate:split`; each part is estimated and judged on its own.
 
 An issue can also be split during the work. The worker returns `needs_split` when the issue
