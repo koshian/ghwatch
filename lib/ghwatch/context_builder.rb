@@ -40,7 +40,7 @@ module Ghwatch
         Current pull request: #{task.pr_number || "none"}
         Branch: #{task.branch || "none"}
         Local workspace branch: #{task.metadata["local_branch"] || task.branch || "none"}
-        Rework requested: #{task.metadata["rework_reason"] || "see PR review discussion"}
+        #{rework_requested(task)}
         #{rework_rounds(task)}
         PR head repository: #{task.metadata["pr_head_repository"] || "see current PR"}
 
@@ -261,6 +261,17 @@ module Ghwatch
 
       "\nThis PR belongs to its author; ghwatch only reviews it and never changes it. Write\n" \
         "changes_requested for the author: they make the changes and push, and the PR is reviewed again."
+    end
+
+    # Only work that came back has something to redo: a new task has no PR
+    # and no review, and reads as new work.
+    def rework_requested(task)
+      reason = task.metadata["rework_reason"]
+      return "Rework requested: #{reason}" if reason
+      return "Rework requested: see PR review discussion" if task.state == "changes_requested"
+      return "" if task.pr_number
+
+      "No pull request yet: this is new work, with no review to address."
     end
 
     # How many times the PR went back to the worker and why, so the agents

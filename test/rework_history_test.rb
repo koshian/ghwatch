@@ -60,6 +60,23 @@ class ReworkHistoryTest < Minitest::Test
     refute_includes context, "Rework round"
   end
 
+  # A new task (a split part, say) has no PR and no review: told about a
+  # "PR review discussion", a worker went looking for one and asked a person.
+  def test_a_new_task_is_told_it_is_new_work_not_rework
+    task = Ghwatch::Task.for_issue(8, branch: "ghwatch/issue-8", worktree: "/w/8")
+    context = Ghwatch::ContextBuilder.new(config: @config).worker(task: task, issue: nil, pull_request: nil)
+    refute_includes context, "Rework requested"
+    assert_includes context, "No pull request yet: this is new work"
+
+    task.pr_number = 9
+    task.state = "changes_requested"
+    context = Ghwatch::ContextBuilder.new(config: @config).worker(task: task, issue: nil, pull_request: nil)
+    assert_includes context, "Rework requested: see PR review discussion"
+    task.metadata["rework_reason"] = "narrow the PR"
+    context = Ghwatch::ContextBuilder.new(config: @config).worker(task: task, issue: nil, pull_request: nil)
+    assert_includes context, "Rework requested: narrow the PR"
+  end
+
   def test_the_person_asked_at_the_limit_sees_the_rounds_whether_the_issue_is_solved_and_what_to_simplify
     review("quote not excluded", solved: false)
     review("full stop not excluded", simplify: "Shorten only a pasted text that is a single URL")
