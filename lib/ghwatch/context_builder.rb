@@ -31,10 +31,10 @@ module Ghwatch
       TEXT
     end
 
-    def worker(task:, issue:, pull_request:)
+    def worker(task:, issue:, pull_request:, split_note: nil)
       <<~TEXT
         You are the implementation worker for one durable ghwatch task.
-        #{human_answer(task)}
+        #{human_answer(task)}#{split_note}
         Task state: #{task.state}
         Assigned issue: #{task.issue_number || "none"}
         Current pull request: #{task.pr_number || "none"}
@@ -112,6 +112,7 @@ module Ghwatch
         put optional improvements in a non-blocking note.
         #{SPLIT_PART_NOTE} Review the PR against this part's scope: work that belongs to another
         part is not missing here, and work beyond this part's scope belongs in that part.
+        #{split_declined(task)}
         #{changes_since_review(task, pull_request, role)}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
@@ -143,19 +144,20 @@ module Ghwatch
       TEXT
     end
 
-    def splitter(task:, issue:, estimate:)
+    def splitter(task:, issue:, estimate:, pull_request: nil)
       <<~TEXT
-        Triage judged this issue better done as several pull requests than as one, and you
-        are the reviewer who will review them. Decide how to cut it so that each part is a
-        pull request you would want to review: read the issue, its discussion and the code it
-        touches in this workspace (the base branch). Do not edit files or write to GitHub;
-        ghwatch files the parts as issues and posts your plan on this issue.
+        #{splitter_situation(task, pull_request)}
+        You are the reviewer who will review the parts. Decide how to cut it so that each part
+        is a pull request you would want to review: read the issue, its discussion and the code
+        it touches in this workspace. Do not edit files or write to GitHub; ghwatch files the
+        parts as issues and posts your plan on this issue.
         #{human_answer(task)}
-        Triage's estimate and why:
+        The estimate and the effort so far:
         #{Estimates.summary(estimate)}
 
         Issue:
         #{JSON.pretty_generate(compact_issue(issue))}
+        #{"\nCurrent pull request:\n#{JSON.pretty_generate(compact_pull_request(pull_request))}" if pull_request}
       TEXT
     end
 
@@ -204,6 +206,28 @@ module Ghwatch
       "the other parts are issues of their own."
 
     private
+
+    def splitter_situation(task, pull_request)
+      resume = task.metadata["split_resume"]
+      unless resume
+        return "Triage judged this issue better done as several pull requests than as one, before any work on it. " \
+          "The workspace is the base branch. If the effort lists earlier pull requests, the issue was worked on " \
+          "before and is open again: judge whether what is left is better as separate issues. Return split or no_split."
+      end
+
+      asker = Task::WORKER_STATES.include?(resume) ? "worker" : "reviewer"
+      reason = task.metadata["split_reason"].to_s.strip
+      work = pull_request ? "pull request ##{pull_request["number"]}, which is checked out in this workspace" : "work in this workspace, not yet in a pull request"
+      "The work on this issue has started (#{work}), and the #{asker} found the issue too large for one pull request" \
+        "#{": #{reason}" unless reason.empty?}. Decide which part the work under way keeps, and split off the rest: " \
+        "return split_rest or no_split."
+    end
+
+    def split_declined(task)
+      declined = task.metadata["split_declined"] or return ""
+      "The splitter judged that this issue is one PR's work after all: #{declined} Do not return split again " \
+        "unless the issue's scope has changed."
+    end
 
     # A review covers the whole PR once; the next ones cover what came after
     # it, so each round does not repeat the reading and verification.

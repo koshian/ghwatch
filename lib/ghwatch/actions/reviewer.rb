@@ -306,6 +306,18 @@ module Ghwatch
           return wait_for_test_build(task, role, data, outcome, runs) if !runs.empty? && @test_builds
 
           ask_for_human_test(task, data, outcome)
+        when "split"
+          # Someone else's PR is theirs to shape: the review stands as a comment.
+          if task.issue_number.nil? || task.metadata["review_only"]
+            data = data.merge("status" => "comment")
+            post_review_body(task, data.fetch("body"), outcome, kind: "review-comment")
+            task.last_review_signature = refreshed_review_signature(task, fallback: initial_signature)
+            remember_comment(task, pull_request)
+          else
+            post_review_body(task, data.fetch("body"), outcome, kind: "review-split")
+            task.last_review_signature = refreshed_review_signature(task, fallback: initial_signature)
+            task.metadata["split_reason"] = data["reason"].to_s.strip
+          end
         when "comment"
           post_review_body(task, data.fetch("body"), outcome, kind: "review-comment")
           task.last_review_signature = refreshed_review_signature(task, fallback: initial_signature)

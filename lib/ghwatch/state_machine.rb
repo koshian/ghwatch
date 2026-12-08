@@ -49,6 +49,9 @@ module Ghwatch
     #                            on the PR
     #   :continuing_or_escalate  continuing, or after CONTINUE_LIMIT passes in
     #                            a row a question to a person
+    #   :after_split             where the work was before splitting
+    #                            (implementing before any work)
+    #   :narrowed                changes_requested with a PR, else continuing
     # resume: for a human wait, the state to return to (:current = the state
     # the task is in when it starts waiting).
     # guard: :new applies only when the condition is newly observed;
@@ -85,13 +88,17 @@ module Ghwatch
       count_rework: "count a rework round",
       count_continue: "count a `continue`",
       reset_rounds: "reset the rework and `continue` counts",
-      note_kept_pr: "for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees"
+      note_kept_pr: "for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees",
+      hold_for_split: "remember where the work was",
+      end_split: "forget where the work was"
     }.freeze
 
     RESULTS = {
       "splitter" => {
-        "split" => rule("done", :cleanup),
-        "no_split" => rule("implementing", :run_now),
+        "split" => rule("done", :end_split, :cleanup),
+        "keep_pr" => rule("waiting_for_review", :end_split, :reset_review, :run_now),
+        "narrow" => rule(:narrowed, :end_split, :run_now),
+        "no_split" => rule(:after_split, :end_split, :reset_review, :run_now),
         "waiting_for_human_input" => rule("waiting_for_human_input", :start_wait, resume: :current),
         "failed" => rule(nil, :retry_later)
       },
@@ -102,6 +109,7 @@ module Ghwatch
         "done" => rule("waiting_for_review", :run_now),
         "merged" => rule(:finalizing_or_done, :run_now),
         "deferred" => rule("done", :cleanup),
+        "needs_split" => rule("splitting", :hold_for_split, :run_now),
         "no_pr" => rule("continuing", :retry_later),
         "no_pr_limit" => rule("waiting_for_human_input", :start_wait, resume: "continuing"),
         "no_change_needed" => rule("waiting_for_human_input", :start_wait, resume: "continuing"),
@@ -113,6 +121,7 @@ module Ghwatch
       "reviewer" => {
         "branch_updated" => rule(nil, :run_now),
         "merge" => rule("ready_to_merge", :run_now),
+        "split" => rule("splitting", :hold_for_split, :run_now),
         "changes_requested" => rule(:rework_or_escalate, :rework_review, :count_rework, :run_now),
         "author_changes" => rule("waiting_for_review", :retry_later),
         "workspace_diverged" => rule("waiting_for_human_input", :start_wait, resume: "waiting_for_review"),
@@ -162,8 +171,12 @@ module Ghwatch
     }.freeze
 
     RESULT_NOTES = {
-      ["splitter", "split"] => "The parts are filed as issues under this one, with the plan as a comment on it; triage starts each part",
-      ["splitter", "no_split"] => "One PR is easy enough to review; the worker starts",
+      ["splitter", "split"] => "Before any work: the parts are filed as issues under this one, with the plan as a comment on it; triage starts each part",
+      ["splitter", "keep_pr"] => "During the work: the rest is filed as parts, and the PR already does just what this issue keeps",
+      ["splitter", "narrow"] => "During the work: the rest is filed as parts, and the worker narrows its work to what this issue keeps",
+      ["splitter", "no_split"] => "One PR is enough after all: the work starts, or goes on where it was (reviewed again)",
+      ["worker", "needs_split"] => "The issue turned out to be more than one PR; the splitter decides what this task keeps",
+      ["reviewer", "split"] => "The PR is a good part of an issue too large for one PR; the splitter decides what it keeps",
       ["splitter", "waiting_for_human_input"] => "Where to cut is a decision for a maintainer; ask on the issue",
       ["worker", "waiting_for_review"] => "Human testing is the reviewer's decision; an older `waiting_for_human_test` result is treated alike",
       ["worker", "done"] => "The PR is open",
@@ -398,6 +411,8 @@ module Ghwatch
       when :review_or_continuing then "`waiting_for_review` (no PR: `continuing`)"
       when :rework_or_escalate then "`changes_requested` (after #{REWORK_LIMIT} rounds, or instead of review round #{THEME_LIMIT} in a row on one theme: ask a person, resuming `changes_requested`)"
       when :continuing_or_escalate then "`continuing` (after #{CONTINUE_LIMIT} in a row: ask a person, resuming `continuing`)"
+      when :after_split then "the state before splitting (before any work: `implementing`)"
+      when :narrowed then "`changes_requested` (no PR: `continuing`)"
       end
       resume = case rule.resume
       when nil then nil
@@ -524,6 +539,8 @@ module Ghwatch
       when :rework_or_escalate
         (task.metadata["rework_rounds"].to_i >= REWORK_LIMIT || theme_streak(task, context) >= THEME_LIMIT) ? :escalate : "changes_requested"
       when :continuing_or_escalate then (task.metadata["continue_streak"].to_i + 1 >= CONTINUE_LIMIT) ? :escalate : "continuing"
+      when :after_split then task.metadata["split_resume"] || "implementing"
+      when :narrowed then task.pr_number ? "changes_requested" : "continuing"
       else raise ArgumentError, "unknown target #{to.inspect}"
       end
     end
@@ -555,6 +572,8 @@ module Ghwatch
       when :cleanup_review then @worktrees&.cleanup_review(task)
       when :cleanup then @worktrees&.cleanup(task)
       when :note_kept_pr then note_kept_pr(task, context)
+      when :hold_for_split then task.metadata["split_resume"] = task.state
+      when :end_split then task.metadata.delete("split_resume")
       when :abandon_pr then abandon_pull_request(task)
       # The PR is not reviewed or picked up again; its branch stays on GitHub.
       when :hand_off then task.metadata["handed_off"] = true

@@ -24,7 +24,8 @@ module Ghwatch
         context = @context_builder.worker(
           task: task,
           issue: with_split_plan(snapshot.issue),
-          pull_request: snapshot.pull_request
+          pull_request: snapshot.pull_request,
+          split_note: split_note(task)
         )
         outcome = @roles.run("worker", context: context, cwd: task.worktree || @project.root, task: task)
         remember_outcome(task, outcome)
@@ -95,6 +96,11 @@ module Ghwatch
           decide(task, "worker", pull_request["mergedAt"] ? "merged" : "done")
         when "deferred"
           defer(task, data)
+        when "needs_split"
+          return decide(task, "worker", "continue") unless task.issue_number
+
+          task.metadata["split_reason"] = data["reason"].to_s.strip
+          decide(task, "worker", "needs_split")
         else
           raise "unknown worker status #{data["status"].inspect}"
         end
@@ -204,6 +210,22 @@ module Ghwatch
           "The worker finished without changing anything or opening a PR. Please decide whether to close the issue or how to go on; a reply resumes the work."
         wait_for_human(task, "#{findings}\n\n#{note}", outcome, kind: "human-question", target: :issue)
         decide(task, "worker", "no_change_needed")
+      end
+
+      # Whether to think about splitting: not again once the splitter said one
+      # PR will do; worth it once the work has run past its estimate.
+      def split_note(task)
+        return nil unless task.issue_number
+
+        if (declined = task.metadata["split_declined"])
+          "The splitter judged that this issue is one PR's work after all: #{declined} " \
+            "Do not return needs_split again unless the issue's scope has changed."
+        elsif (overrun = Estimates.overrun(@state.estimate(task.issue_number)))
+          "#{overrun} If what is left is better done as separate issues, return needs_split."
+        end
+      rescue => e
+        @log.warn("[#{task.id}] could not read the estimate: #{e.message}")
+        nil
       end
 
       def japanese? = @config.respond_to?(:human_language) && @config.human_language.to_s.start_with?("ja")

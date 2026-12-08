@@ -199,8 +199,10 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
-| `split` | `done`; remove worktrees | The parts are filed as issues under this one, with the plan as a comment on it; triage starts each part |
-| `no_split` | `implementing`; run now | One PR is easy enough to review; the worker starts |
+| `split` | `done`; forget where the work was; remove worktrees | Before any work: the parts are filed as issues under this one, with the plan as a comment on it; triage starts each part |
+| `keep_pr` | `waiting_for_review`; forget where the work was; forget the last review; run now | During the work: the rest is filed as parts, and the PR already does just what this issue keeps |
+| `narrow` | `changes_requested` (no PR: `continuing`); forget where the work was; run now | During the work: the rest is filed as parts, and the worker narrows its work to what this issue keeps |
+| `no_split` | the state before splitting (before any work: `implementing`); forget where the work was; forget the last review; run now | One PR is enough after all: the work starts, or goes on where it was (reviewed again) |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes the current state; start waiting | Where to cut is a decision for a maintainer; ask on the issue |
 | `failed` | unchanged; retry after `retry_after` |  |
 
@@ -214,6 +216,7 @@ the first one with a rule for the task's group is applied.
 | `done` | `waiting_for_review`; run now | The PR is open |
 | `merged` | `finalizing` (no issue: `done`); run now | `done` reported and the PR is already merged |
 | `deferred` | `done`; remove worktrees | The issue's assessment becomes `deferred` |
+| `needs_split` | `splitting`; remember where the work was; run now | The issue turned out to be more than one PR; the splitter decides what this task keeps |
 | `no_pr` | `continuing`; retry after `retry_after` | Ready reported, but no PR exists |
 | `no_pr_limit` | `waiting_for_human_input`; resumes `continuing`; start waiting | Ready reported without a PR 3 times in a row; ask on the issue |
 | `no_change_needed` | `waiting_for_human_input`; resumes `continuing`; start waiting | Done without a change or a PR; post what the worker found on the issue and let a person decide |
@@ -228,6 +231,7 @@ the first one with a rule for the task's group is applied.
 | --- | --- | --- |
 | `branch_updated` | unchanged; run now | The PR was behind its base and was updated; review the new head |
 | `merge` | `ready_to_merge`; run now | Approved; with `auto_merge` off a person merges |
+| `split` | `splitting`; remember where the work was; run now | The PR is a good part of an issue too large for one PR; the splitter decides what it keeps |
 | `changes_requested` | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: the latest review; count a rework round; run now |  |
 | `author_changes` | `waiting_for_review`; retry after `retry_after` | Changes requested on a PR ghwatch only reviews; its author makes them |
 | `workspace_diverged` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | The task worktree cannot follow the PR head without losing something; ask on the PR |

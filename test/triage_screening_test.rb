@@ -80,7 +80,9 @@ class TriageScreeningTest < Minitest::Test
 
     def backdate(number, seconds) = @assessments[number][:updated_at] -= seconds
 
-    def task_for_issue(number) = nil
+    def active = @active ||= []
+
+    def task_for_issue(number) = active.include?(number) ? Ghwatch::Task.for_issue(number, branch: "b", worktree: nil) : nil
 
     def save_task(task)
       (@states ||= {})[task.issue_number] = task.state
@@ -253,6 +255,30 @@ class TriageScreeningTest < Minitest::Test
     assert_equal "deferred", @state.assessment(2)[:status], "it depends on #5"
     assert_equal "ready", @state.assessment(3)[:status], "#6 is closed"
     assert_equal [3], @state.started
+  end
+
+  def test_a_part_that_needs_the_kept_work_waits_for_the_parents_task
+    @github.issues = {2 => issue(2, body: "rest\n\n親 Issue: #1 (1/1)\n依存: #1\n\n<!-- ghwatch:split-part:y -->")}
+    @state.active << 1
+    client = Client.new(2 => ["ready", 0.5])
+    roles = Roles.new { {"assessments" => [{"issue" => 2, "status" => "ready", "reason" => "clear", "size" => 2}]} }
+    triage(roles, client).run
+    assert_equal "deferred", @state.assessment(2)[:status], "#1's own work is still under way"
+
+    @state.active.clear
+    @state.backdate(2, 2 * 86_400)
+    triage(roles, client).run
+    assert_equal "ready", @state.assessment(2)[:status], "#1 stays open for its parts; its task is what counts"
+  end
+
+  def test_an_issue_open_again_after_a_pr_of_its_own_goes_to_the_splitter_first
+    @github.issues = {1 => issue(1)}
+    @state.start_estimate(1, size: 3, basis: "small")
+    @state.estimate(1)[:effort] = {"pull_requests" => [40]}
+    client = Client.new(1 => ["ready", 0.5])
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "ready", "reason" => "the rest", "size" => 3}]} }
+    triage(roles, client).run
+    assert_equal "splitting", @state.task_state(1)
   end
 
   def test_a_split_issue_closes_once_its_parts_are_done

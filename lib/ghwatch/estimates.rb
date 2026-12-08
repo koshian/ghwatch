@@ -19,6 +19,11 @@ module Ghwatch
       to 12) only when you cannot choose between them.
     TEXT
 
+    # A developer's hours for each step, as the scale describes them. Agents
+    # are faster than that, so agent time beyond it says the issue is larger
+    # than estimated.
+    HOURS = {1 => 1, 2 => 2, 3 => 3, 5 => 6, 8 => 12, 13 => 24}.freeze
+
     SIZE_LABELS = RANGE.map { |size| "size:#{size}" }.freeze
     ACTUAL_LABELS = RANGE.map { |size| "actual:#{size}" }.freeze
     VERDICTS = {
@@ -58,6 +63,20 @@ module Ghwatch
     def label_verdict(github, number, verdict)
       label, color, description = VERDICTS.fetch(verdict)
       github.sync_issue_state_label(number, label: label, managed_labels: VERDICT_LABELS, color: color, description: description)
+    end
+
+    # Agent time spent beyond what the estimated size takes a developer, as a
+    # line for the worker; nil while within it.
+    def overrun(estimate)
+      size = estimate && estimate[:size]
+      return nil unless size
+
+      hours = HOURS.fetch(STEPS.find { |step| step >= size } || SPLIT)
+      seconds = estimate[:effort].fetch("seconds", {}).values.sum
+      return nil if seconds <= hours * 3600
+
+      "Agents have spent #{(seconds / 3600.0).round(1)} hours on this issue, more than a developer would " \
+        "for its estimated size #{size} (about #{hours} hours)."
     end
 
     # What the finalizer is told about the work, to judge its actual size.

@@ -681,6 +681,20 @@ once what it depends on is closed, keeps the parent deferred while a part in the
 and closes it once they are all completed. The parent's estimate is labelled
 `estimate:split`; each part is estimated and judged on its own.
 
+An issue can also be split during the work. The worker returns `needs_split` when the issue
+turns out to be more than one PR can hold, and the reviewer returns `split` when a PR does a
+good part of an issue too large for one PR (not for a PR ghwatch only reviews). The worker is
+told to consider it once the agents' time on the issue exceeds what a developer would spend
+on its estimated size (1, 2, 3, 6, 12 and 24 hours for 1, 2, 3, 5, 8 and 13). Either way the
+task goes to `splitting`, and the splitter decides what the work under way keeps and files
+the rest as parts; a part can wait for the kept work (`Depends on: #parent`), and triage starts
+it once the parent's task is finished. The kept part is posted on the parent with the plan.
+The worker then narrows the PR to that part, or, when the PR already does just that, it is
+reviewed again as it is. When the splitter keeps the issue whole, the work goes on where it
+was, and the worker and reviewer are told not to ask again. The finalizer does not close the
+parent when its own PR merges; it waits for the parts like any split issue. An issue that is
+open again after a PR of its own goes to the splitter before more work starts on it.
+
 ## Pull requests
 
 When `review_all_open_prs = true`, ghwatch also creates review tasks for open non-draft pull

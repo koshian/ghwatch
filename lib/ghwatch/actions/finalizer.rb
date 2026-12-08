@@ -69,12 +69,25 @@ module Ghwatch
         should_close = data.fetch("close_issue", @config.close_issue_after_merge?)
         issue = snapshot.issue
 
+        waiting = open_parts(issue)
+        if should_close && issue["state"] == "OPEN" && waiting.any?
+          @log.info("[#{task.id}] its own work is done; the issue stays open for #{waiting.map { |number| "##{number}" }.join(", ")}")
+          should_close = false
+        end
         if should_close && issue["state"] == "OPEN"
           @github.close_issue(task.issue_number, comment: comment, model_signature: outcome.signature)
           record_actual_size(task.issue_number, data)
         elsif comment && !comment.strip.empty?
           @github.post_issue_comment(task.issue_number, comment, kind: "completion", model_signature: outcome.signature)
         end
+      end
+
+      # A split issue closes with its parts, not with its own PR.
+      def open_parts(issue)
+        Github.split_plan_parts(Github.split_plan(issue["comments"])).select { |number| @github.reference(number)["state"] == "open" }
+      rescue => e
+        @log.warn("[issue-#{issue["number"]}] could not read the state of its parts: #{e.message}")
+        []
       end
 
       # Once the issue is closed, how big its work turned out to be, next to

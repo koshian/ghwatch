@@ -120,8 +120,10 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "split|no_split|waiting_for_human_input",
+          "status": "split|split_rest|no_split|waiting_for_human_input",
           "reason": "one line: why this cut, or why one PR is enough",
+          "keep": "for split_rest: the part the work under way keeps, and how it will be checked",
+          "pr_matches_keep": false,
           "plan": "for split: the plan for the issue, in a few lines: why these cuts, in what order, and what is left out of all parts",
           "parts": [
             {
@@ -144,8 +146,15 @@ module Ghwatch
         A part should be 8 or less, and preferably 5 or less. Together the parts do everything
         the issue asks; do not add work it does not ask for.
 
+        Once the work has started (the context says so), return split_rest instead: keep is
+        the part the work under way finishes for this issue, usually what is already done
+        plus what it needs to be merged on its own, and parts are the rest. In depends_on, 0
+        is that kept work: such a part starts once this issue's own work is finished. Set
+        pr_matches_keep when the pull request already does just what keep says and nothing
+        of the parts, so it goes back to review as it is; otherwise the worker narrows it.
+
         Use no_split when one PR is easy enough to review after all, and say why in reason;
-        the work then starts on the issue as it is. Use waiting_for_human_input only when where
+        the work then starts, or goes on where it was, on the issue as it is. Use waiting_for_human_input only when where
         to cut changes what is built (a specification choice a maintainer must make), not
         for choices you can make as the reviewer.
       TEXT
@@ -161,7 +170,7 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "waiting_for_review|waiting_for_human_input|continue|done|deferred",
+          "status": "waiting_for_review|waiting_for_human_input|continue|done|deferred|needs_split",
           "pr": 123,
           "question": "human-facing question, for waiting_for_human_input",
           "summary": "for the PR: what you changed and why, which review points or failed checks it answers, and what you verified",
@@ -184,6 +193,11 @@ module Ghwatch
         saying what you found and what you recommend, written for the issue's readers;
         ghwatch posts it on the issue and a person decides. Use waiting_for_human_input, with
         a complete question, for information, decisions or access you cannot obtain yourself.
+
+        Return needs_split, with reason, when the issue turns out to be more than one PR can
+        hold: parts that could each be merged and checked on their own. Do not split it
+        yourself or open more PRs. Leave your work where it is: the reviewer decides which
+        part this task keeps, files the rest as issues, and you go on with the part kept.
 
         Set no_merge to true when the issue or a maintainer says the PR is not to be merged
         (it exists only for a test build or a measurement, and is closed afterwards); ghwatch
@@ -235,7 +249,7 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "merge|changes_requested|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
+          "status": "merge|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
           "body": "human-facing review in the form the role instructions describe",
           "reporter_message": "for waiting_for_human_test with a related issue: the request to the reporter",
           "human_check": "for waiting_for_human_test: screenshots or run",
@@ -262,6 +276,13 @@ module Ghwatch
           "reason": "short internal reason"
         }
         #{END_MARKER}
+
+        Return split when the issue is too large for one PR to review well and the PR already
+        does a good part of it that could be merged and checked on its own: say in body which
+        part, and why the rest should be separate. ghwatch then has you, as the splitter,
+        decide what this PR keeps and file the rest as issues, and this PR is reviewed again
+        against what it keeps. Prefer it to changes_requested that would grow the PR further.
+        Not for a PR that only falls short of its issue: that is changes_requested.
 
         A PR labelled #{Github::NO_MERGE_LABEL} (see its labels) is never merged: it exists for a
         test build or a measurement and is closed afterwards. Set no_merge to true when the
@@ -505,6 +526,11 @@ module Ghwatch
         and that work continues. ghwatch then starts new work on the issue with a new pull
         request. Use retry only when the issue's state cannot be checked right now; nothing
         is posted for it, so never put a message for people in a retry.
+
+        An issue split during the work (its comments hold ghwatch's split plan, which says
+        what this issue keeps) is done when the merged change does what it keeps: the rest
+        belongs to the issues the plan lists, so it is not a reason for not_resolved. ghwatch
+        keeps the issue open until they are all done; judge actual_size by the kept part.
 
         #{REPORTER_GUIDANCE}
       TEXT

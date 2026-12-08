@@ -241,15 +241,20 @@ module Ghwatch
     end
 
     # A split issue waits for its parts, and a part for the parts it depends
-    # on, as their issues say now. Returns them, or nil.
+    # on, as their issues say now. A part that depends on its parent waits
+    # for the work the parent kept, which is its task, not the issue (that
+    # stays open for the parts). Returns them, or nil.
     def split_wait(issue, references)
       return nil unless references
 
       waits = (Github.split_plan_parts(Github.split_plan(issue["comments"])) + Github.split_dependencies(issue)).uniq
       return nil if waits.empty?
 
+      parent = Github.split_parent(issue)
       states = references.for(issue).to_h { |item| [item["number"], item["state"]] }
-      open = waits.select { |number| states.fetch(number, "open") == "open" }
+      open = waits.select do |number|
+        (number == parent) ? !@state.task_for_issue(number).nil? : states.fetch(number, "open") == "open"
+      end
       open.empty? ? nil : open.map { |number| "##{number}" }.join(", ")
     end
 
@@ -284,10 +289,20 @@ module Ghwatch
       end
     end
 
+    # An issue open again after a PR of its own (one that did not resolve it)
+    # goes to the splitter first: what is left may be better as issues of
+    # its own than as another PR on this one.
+    def worked_on_before?(number)
+      !Array(@state.estimate(number)&.dig(:effort, "pull_requests")).empty?
+    rescue => e
+      @log.warn("[issue-#{number}] could not read the earlier work: #{e.message}")
+      false
+    end
+
     def start_issue(number)
       branch, worktree = @worktrees.prepare(number)
       assessment = @state.assessment(number)
-      split = assessment&.fetch(:status, nil) == "split"
+      split = assessment&.fetch(:status, nil) == "split" || worked_on_before?(number)
       task = Task.for_issue(number, branch: branch, worktree: worktree, state: split ? Task::SPLITTING : "implementing")
       task.retry_at = Time.now.to_i
       task.metadata["started_at"] = Time.now.to_i

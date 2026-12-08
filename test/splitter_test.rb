@@ -34,6 +34,8 @@ class SplitterTest < Minitest::Test
 
     def add_sub_issue(parent, child) = @sub_issues << [parent, child]
 
+    def pull_request(number) = {"number" => number, "title" => "Speed up everything", "headRefOid" => "abc"}
+
     def post_issue_comment(number, body, kind:, model_signature: nil) = @comments << [number, body, kind]
 
     def sync_issue_state_label(number, label:, **) = @labels << [number, label]
@@ -151,6 +153,55 @@ class SplitterTest < Minitest::Test
     splitter({"status" => "waiting_for_human_input"}, channel: channel).run(task)
     assert_equal "splitting", task.state, "a wait without a question is refused"
     assert task.retry_at
+  end
+
+  def working_task(state: "waiting_for_review", pr: 30)
+    @task = Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: Ghwatch::Task::SPLITTING)
+    @task.pr_number = pr
+    @task.metadata.merge!("split_resume" => state, "split_reason" => "the cache and the docs are separate")
+    @task
+  end
+
+  REST = {"status" => "split_rest", "keep" => "Measure the list load.", "plan" => "Measure first.",
+          "parts" => [{"title" => "Speed up", "body" => "Cache the list.", "size" => 5, "depends_on" => [0]},
+                      {"title" => "Docs", "body" => "Document it.", "size" => 1}]}.freeze
+
+  def test_during_the_work_the_rest_is_split_off_and_the_worker_narrows_its_pr
+    splitter(REST).run(working_task)
+
+    context = @roles.contexts.first
+    assert_includes context, "the reviewer found the issue too large for one pull request: the cache and the docs are separate"
+    assert_includes context, "Speed up everything"
+    assert_equal "Cache the list.\n\n親 Issue: #7 (1/2)\n依存: #7", @github.created[0][:body], "it waits for the kept work"
+    body = @github.comments.last[1]
+    assert_includes body, "作業の途中で、この Issue を分けました。この Issue (PR #30) で行うのは次の範囲です:\n\nMeasure the list load."
+    assert_includes body, "- [ ] #20 (size 5, #7 の後)\n- [ ] #21 (size 1)"
+
+    assert_equal "changes_requested", task.state
+    assert_includes task.metadata["rework_reason"], "Measure the list load."
+    assert_includes task.metadata["rework_reason"], "#20, #21"
+    assert_equal [], %w[split_resume split_parts split_plan_posted split_reason].select { |key| task.metadata.key?(key) }
+    assert_equal "split during the work; kept: Measure the list load.; the rest: #20 (5), #21 (1)", @state.estimate(7)[:actual_basis]
+  end
+
+  def test_a_pr_that_already_does_just_the_kept_part_is_reviewed_again_as_it_is
+    splitter(REST.merge("pr_matches_keep" => true)).run(working_task)
+    assert_equal "waiting_for_review", task.state
+    assert_nil task.metadata["rework_reason"]
+  end
+
+  def test_kept_whole_during_the_work_it_goes_on_and_is_not_asked_again
+    splitter({"status" => "no_split", "reason" => "The cache is small."}).run(working_task(state: "continuing", pr: nil))
+    assert_equal ["continuing", "The cache is small."], [task.state, task.metadata["split_declined"]]
+    assert_empty @github.created
+    context = Ghwatch::ContextBuilder.new(config: OpenStruct.new).reviewer(task: task, issue: {}, pull_request: {})
+    assert_includes context, "one PR's work after all: The cache is small. Do not return split again"
+  end
+
+  def test_a_split_during_the_work_must_say_what_it_keeps
+    splitter(REST.merge("keep" => "")).run(working_task)
+    assert_equal "splitting", task.state
+    assert_empty @github.created
   end
 
   def test_a_part_carries_its_parents_plan_into_work_and_review

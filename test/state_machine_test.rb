@@ -76,17 +76,18 @@ class StateMachineTest < Minitest::Test
 
   RESULTS = {
     "splitter" => {
-      "split" => "done", "no_split" => "implementing", "waiting_for_human_input" => "waiting_for_human_input", "failed" => "same"
+      "split" => "done", "keep_pr" => "waiting_for_review", "narrow" => "changes_requested", "no_split" => "implementing",
+      "waiting_for_human_input" => "waiting_for_human_input", "failed" => "same"
     },
     "worker" => {
       "waiting_for_review" => "waiting_for_review", "waiting_for_human_input" => "waiting_for_human_input",
       "continue" => "continuing", "done" => "waiting_for_review", "merged" => "finalizing", "deferred" => "done",
       "no_pr" => "continuing", "no_pr_limit" => "waiting_for_human_input", "no_change_needed" => "waiting_for_human_input",
       "no_change" => "same", "not_handed_off" => "continuing",
-      "handoff_failed" => "waiting_for_human_input", "failed" => "same"
+      "handoff_failed" => "waiting_for_human_input", "failed" => "same", "needs_split" => "splitting"
     },
     "reviewer" => {
-      "branch_updated" => "same", "merge" => "ready_to_merge", "changes_requested" => "changes_requested",
+      "branch_updated" => "same", "merge" => "ready_to_merge", "split" => "splitting", "changes_requested" => "changes_requested",
       "author_changes" => "waiting_for_review", "workspace_diverged" => "waiting_for_human_input",
       "waiting_for_human_input" => "waiting_for_human_input", "waiting_for_human_test" => "waiting_for_human_test",
       "test_build" => "waiting_for_test_build", "comment" => "same", "retry" => "same", "already_reviewed" => "same", "pr_changed" => "same", "failed" => "same"
@@ -191,6 +192,22 @@ class StateMachineTest < Minitest::Test
       end
     end
     assert_raises(ArgumentError) { @machine.apply_result(task_in(:review), "reviewer", "unheard_of") }
+  end
+
+  def test_splitting_during_the_work_returns_to_it_or_narrows_it
+    task = task_in(:review)
+    @machine.apply_result(task, "reviewer", "split")
+    assert_equal ["splitting", "waiting_for_review"], [task.state, task.metadata["split_resume"]]
+    task.last_review_signature = "reviewed"
+    @machine.apply_result(task, "splitter", "no_split")
+    assert_equal ["waiting_for_review", nil, nil], [task.state, task.metadata["split_resume"], task.last_review_signature],
+      "the PR is reviewed again"
+
+    task = Ghwatch::Task.for_issue(7, branch: "b", worktree: nil)
+    @machine.apply_result(task, "worker", "needs_split")
+    assert_equal "implementing", task.metadata["split_resume"]
+    @machine.apply_result(task, "splitter", "narrow")
+    assert_equal "continuing", task.state, "without a PR the worker goes on"
   end
 
   def test_the_first_event_in_table_order_wins
