@@ -42,6 +42,7 @@ class StateMachineTest < Minitest::Test
 
   # A task with an issue in a representative state of each group.
   STATES = {
+    splitting: "splitting",
     worker: "changes_requested",
     review: "waiting_for_review",
     checking: "checking_test_result",
@@ -56,9 +57,9 @@ class StateMachineTest < Minitest::Test
   # state does not change but the rule applies.
   REACTIONS = {
     "pr_merged" => {worker: "finalizing", review: "finalizing", checking: "finalizing", build: "finalizing", merge: "finalizing", wait_work: "finalizing"},
-    "issue_closed" => {worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
+    "issue_closed" => {splitting: "done", worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
                        finalizing: "done"},
-    "handed_off" => {worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
+    "handed_off" => {splitting: "done", worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
                      finalizing: "done"},
     "pr_closed" => {worker: "implementing", review: "implementing", checking: "implementing", build: "implementing", merge: "implementing",
                     wait_work: "implementing"},
@@ -74,6 +75,9 @@ class StateMachineTest < Minitest::Test
   }.freeze
 
   RESULTS = {
+    "splitter" => {
+      "split" => "done", "no_split" => "implementing", "waiting_for_human_input" => "waiting_for_human_input", "failed" => "same"
+    },
     "worker" => {
       "waiting_for_review" => "waiting_for_review", "waiting_for_human_input" => "waiting_for_human_input",
       "continue" => "continuing", "done" => "waiting_for_review", "merged" => "finalizing", "deferred" => "done",
@@ -106,7 +110,7 @@ class StateMachineTest < Minitest::Test
     }
   }.freeze
 
-  RESULT_FROM = {"worker" => "implementing", "reviewer" => "waiting_for_review",
+  RESULT_FROM = {"splitter" => "splitting", "worker" => "implementing", "reviewer" => "waiting_for_review",
                  "test_judge" => "checking_test_result", "test_build" => "waiting_for_test_build", "merge" => "ready_to_merge", "finalizer" => "finalizing"}.freeze
 
   def setup

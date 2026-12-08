@@ -52,6 +52,17 @@ module Ghwatch
         @log.warn("[#{task.id}] could not label PR ##{task.pr_number} #{Github::NO_MERGE_LABEL}: #{e.message}")
       end
 
+      # A part of a split issue carries its parent's plan, as it reads on
+      # GitHub now, so work and review keep to the part's place in it.
+      def with_split_plan(issue)
+        parent = Github.split_parent(issue) or return issue
+        plan = Github.split_plan(@github.issue_comments(parent)) or return issue
+        issue.merge("splitPlan" => {"parent" => parent, "plan" => plan["body"].to_s})
+      rescue => e
+        @log.warn("could not read the split plan of ##{parent}: #{e.message}")
+        issue
+      end
+
       # What the issue's work took, to compare with its estimate later.
       def record_effort(task, outcome)
         seconds = outcome.respond_to?(:seconds) && outcome.seconds

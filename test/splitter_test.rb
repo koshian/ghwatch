@@ -1,0 +1,178 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "ostruct"
+require "stringio"
+
+# Triage decides an issue is to be split; the reviewer, who will review the
+# parts, decides how. The parts become issues and the plan a comment, both
+# on GitHub where people can edit them.
+class SplitterTest < Minitest::Test
+  class Github
+    attr_reader :created, :sub_issues, :comments, :labels
+    attr_accessor :fail_on
+
+    def initialize
+      @created = []
+      @sub_issues = []
+      @comments = []
+      @labels = []
+      @next = 20
+    end
+
+    def issue(number) = {"number" => number, "title" => "Big", "body" => "do it all", "comments" => [],
+                         "milestone" => {"title" => "1.2.0"}}
+
+    def issue_comments(number) = [{"body" => "plan for ##{number}\n\n<!-- ghwatch:split-plan:x -->"}]
+
+    def create_issue(title, body, kind:, model_signature: nil, milestone: nil)
+      raise "GitHub is down" if title == fail_on
+
+      @created << {number: @next, title: title, body: body, kind: kind, milestone: milestone}
+      (@next += 1) - 1
+    end
+
+    def add_sub_issue(parent, child) = @sub_issues << [parent, child]
+
+    def post_issue_comment(number, body, kind:, model_signature: nil) = @comments << [number, body, kind]
+
+    def sync_issue_state_label(number, label:, **) = @labels << [number, label]
+  end
+
+  class Roles
+    attr_reader :roles, :contexts
+
+    def initialize(data)
+      @data = data
+      @roles = []
+      @contexts = []
+    end
+
+    def run(role, context:, cwd:, task: nil)
+      @roles << role
+      @contexts << context
+      Ghwatch::RoleRunner::Outcome.new(success: true, role: role, runner: "codex", model: "m", data: @data,
+        error_kind: nil, error: nil, raw_output: "", seconds: 30)
+    end
+  end
+
+  class HumanChannel
+    attr_reader :asked
+
+    def wait(task:, body:, **)
+      @asked = body
+      task.human_marker = "marker"
+      task
+    end
+  end
+
+  PARTS = [
+    {"title" => "Measure", "body" => "Add the timing log.", "size" => 2},
+    {"title" => "Speed up", "body" => "Cache the list.", "size" => 5, "depends_on" => [1]},
+    {"title" => "Docs", "body" => "Document it.", "size" => 1, "depends_on" => [3, 0]}
+  ].freeze
+
+  def setup
+    @directory = Dir.mktmpdir
+    @state = Ghwatch::StateStore.new(File.join(@directory, "state.sqlite3"))
+    @state.start_estimate(7, size: 13, basis: "three areas")
+    @github = Github.new
+    @worktrees = Object.new
+    def @worktrees.cleanup(task) = (@cleaned ||= []) << task.id
+    def @worktrees.cleaned = @cleaned
+  end
+
+  def teardown = FileUtils.rm_rf(@directory)
+
+  def splitter(data, language: "ja", channel: HumanChannel.new)
+    @roles = Roles.new(data)
+    config = OpenStruct.new(retry_after: 60, human_language: language)
+    Ghwatch::Actions::Splitter.new(worktrees: @worktrees, project: OpenStruct.new(root: @directory), config: config,
+      state: @state, github: @github, roles: @roles, context_builder: Ghwatch::ContextBuilder.new(config: config),
+      human_channel: channel, log: Ghwatch::Log.new(StringIO.new))
+  end
+
+  def task = @task ||= Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: Ghwatch::Task::SPLITTING)
+
+  def test_the_parts_become_issues_under_the_parent_and_the_plan_a_comment_on_it
+    splitter({"status" => "split", "plan" => "Measure first.", "parts" => PARTS}).run(task)
+
+    assert_equal ["splitter"], @roles.roles
+    assert_includes @roles.contexts.first, "Estimated size: 13 (three areas)"
+    assert_equal [[20, "Measure"], [21, "Speed up"], [22, "Docs"]], @github.created.map { |item| item.values_at(:number, :title) }
+    assert_equal ["1.2.0"], @github.created.map { |item| item[:milestone] }.uniq
+    assert_equal "Cache the list.\n\n親 Issue: #7 (2/3)\n依存: #20", @github.created[1][:body]
+    assert_equal "Document it.\n\n親 Issue: #7 (3/3)", @github.created[2][:body], "only earlier parts can be waited for"
+    assert_equal [[7, 20], [7, 21], [7, 22]], @github.sub_issues
+    assert_includes @github.labels, [21, "size:5"]
+
+    number, body, kind = @github.comments.last
+    assert_equal [7, "split-plan"], [number, kind]
+    assert_includes body, "- [ ] #20 (size 2)\n- [ ] #21 (size 5, #20 の後)\n- [ ] #22 (size 1)"
+    assert_includes body, "Measure first."
+    assert_equal [20, 21, 22], Ghwatch::Github.split_plan_parts({"body" => body})
+
+    assert_equal "done", task.state
+    assert_equal [task.id], @worktrees.cleaned
+    estimate = @state.estimate(7)
+    assert_equal ["split", "split into #20 (2), #21 (5), #22 (1)"], estimate.values_at(:verdict, :actual_basis)
+    assert_includes @github.labels, [7, "estimate:split"]
+    assert_equal({"splitter" => 30}, estimate[:effort]["seconds"])
+  end
+
+  def test_a_run_that_failed_halfway_files_only_what_is_left
+    @github.fail_on = "Speed up"
+    assert_raises(RuntimeError) { splitter({"status" => "split", "parts" => PARTS}).run(task) }
+    assert_equal ["Measure"], @github.created.map { |item| item[:title] }
+
+    @github.fail_on = nil
+    splitter({"status" => "split", "parts" => PARTS}).run(task)
+    assert_equal ["Measure", "Speed up", "Docs"], @github.created.map { |item| item[:title] }
+    assert_equal 1, @github.comments.size
+  end
+
+  def test_one_part_or_no_split_starts_the_work_on_the_issue
+    splitter({"status" => "split", "parts" => PARTS.first(1)}).run(task)
+    assert_equal "implementing", task.state
+    assert_empty @github.created
+
+    @task = nil
+    splitter({"status" => "no_split", "reason" => "one small PR"}).run(task)
+    assert_equal "implementing", task.state
+  end
+
+  def test_where_to_cut_can_be_asked_and_the_answer_resumes_splitting
+    channel = HumanChannel.new
+    splitter({"status" => "waiting_for_human_input", "question" => "Cut by screen or by layer?"}, channel: channel).run(task)
+    assert_equal "Cut by screen or by layer?", channel.asked
+    assert_equal ["waiting_for_human_input", "splitting"], [task.state, task.metadata["resume_state"]]
+
+    task.state = Ghwatch::Task::SPLITTING
+    splitter({"status" => "waiting_for_human_input"}, channel: channel).run(task)
+    assert_equal "splitting", task.state, "a wait without a question is refused"
+    assert task.retry_at
+  end
+
+  def test_a_part_carries_its_parents_plan_into_work_and_review
+    base = Ghwatch::Actions::Base.new(project: nil, config: nil, state: nil, github: @github, roles: nil, context_builder: nil,
+      human_channel: nil, log: Ghwatch::Log.new(StringIO.new))
+    part = {"number" => 21, "body" => "Cache.\n\nParent: #7 (part 2 of 3)\nDepends on: #20\n\n<!-- ghwatch:split-part:y -->"}
+    issue = base.send(:with_split_plan, part)
+    assert_equal({"parent" => 7, "plan" => "plan for #7\n\n<!-- ghwatch:split-plan:x -->"}, issue["splitPlan"])
+    assert_equal [20], Ghwatch::Github.split_dependencies(part)
+    assert_equal({"number" => 1}, base.send(:with_split_plan, {"number" => 1}))
+
+    context = Ghwatch::ContextBuilder.new(config: OpenStruct.new).worker(task: task, issue: issue, pull_request: nil)
+    assert_includes context, "splitPlan"
+    assert_includes context, "plan for #7"
+  end
+
+  def test_the_splitter_uses_the_reviewers_models_and_its_own_contract
+    config = Ghwatch::Config.new(TomlRB.load_file(File.expand_path("../lib/ghwatch/default_config.toml", __dir__)))
+    assert_equal config.role("reviewer").models.map(&:model), config.role("splitter").models.map(&:model)
+    assert_equal "splitter.md", config.role("splitter").prompt
+    assert File.exist?(File.join(Ghwatch::PromptStore::BUILTIN_DIR, "splitter.md"))
+    assert_includes Ghwatch::Result.contract_for("splitter"), "\"depends_on\""
+    assert_includes Ghwatch::Result.contract_for("triage"), "ready|split|"
+  end
+end

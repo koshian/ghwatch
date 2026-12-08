@@ -154,7 +154,7 @@ the task completed; the Issue may remain open if more work is needed.
 
 Every open Issue carries one of these labels, so none is left without a reason. Without an
 active task it shows the triage assessment (or the task's end, whichever is newer):
-`ghwatch:ready` (starts when a worker is free), `ghwatch:blocked`,
+`ghwatch:ready` (starts when a worker is free), `ghwatch:needs-split`, `ghwatch:blocked`,
 `ghwatch:needs-discussion`, `ghwatch:deferred`, `ghwatch:followup`, `ghwatch:skip`, or
 `ghwatch:untriaged` when triage has not judged it yet (for example beyond
 `project.candidate_limit`). `ghwatch status` shows the reasons. An Issue left for a later
@@ -648,8 +648,8 @@ Triage estimates how much work each issue with work left takes, all its PRs toge
 developer would spend it, on 1, 2, 3, 5, 8 and 13: 1 is done right away, 5 takes about half a
 day (5 to 6 hours), and 13 is too large for one PR. The numbers between them are kept for when
 it cannot choose. The estimate goes on the issue as a `size:N` label; a maintainer may change
-the label, and triage keeps it unless the issue's scope changes. A 13 never starts: it becomes
-`discussion`, with a proposed split into PRs as a task list.
+the label, and triage keeps it unless the issue's scope changes. A 13 is always split (see
+below).
 
 An issue keeps the estimate it was first started with. ghwatch adds up the time each agent
 role spent on it and the PRs it took, across all of them. When the finalizer closes the issue,
@@ -658,6 +658,28 @@ and `estimate:hit`, `estimate:under` (it took more) or `estimate:over` (it took 
 issues can then be searched by estimate and outcome, for example
 `is:closed label:size:3 label:estimate:under`. The estimates, effort and outcomes are also kept
 in the state database's `estimates` table.
+
+### Splitting issues
+
+Triage decides whether an issue is better done as several PRs: when it falls into parts that
+can each be merged and checked on their own. Size does not decide it alone, but a 13 is always
+split. Such an issue is assessed `split` (labelled `ghwatch:needs-split`), and its task starts
+in `splitting` instead of with the worker.
+
+How to cut it is the reviewer's decision, since it reviews the parts: the `splitter` role
+runs with the reviewer's models (configure `[roles.splitter]` to change them) and reads the
+issue and the code. It may find one PR enough after all, and then the worker starts; or ask a
+maintainer when where to cut is a specification choice. Otherwise ghwatch files each part as
+an issue, with its scope and how it will be checked, a `size:N` label, the parent's milestone,
+and the lines `Parent: #N` and, for a part that needs an earlier one merged first,
+`Depends on: #M` (`親 Issue:` and `依存:` in Japanese). The parts are linked as sub-issues of
+the parent, and the plan is posted on the parent as a task list.
+
+The plan and the parts are kept on GitHub only, and can be edited there: the worker and
+reviewer of a part are given the parent's plan as it reads at the time. Triage starts a part
+once what it depends on is closed, keeps the parent deferred while a part in the plan is open,
+and closes it once they are all completed. The parent's estimate is labelled
+`estimate:split`; each part is estimated and judged on its own.
 
 ## Pull requests
 

@@ -57,7 +57,7 @@ module Ghwatch
 
     # Roles a project may leave out; they run on another role's models with
     # their own prompt.
-    ROLE_FALLBACKS = {"test_judge" => "reviewer"}.freeze
+    ROLE_FALLBACKS = {"test_judge" => "reviewer", "splitter" => "reviewer"}.freeze
 
     def role(name)
       roles = data.fetch("roles", {})

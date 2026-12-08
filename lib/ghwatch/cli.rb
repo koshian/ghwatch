@@ -157,6 +157,7 @@ module Ghwatch
       test_build_watcher = TestBuildWatcher.new(state: state, reviewer: reviewer_action, test_builds: test_builds,
         locks: locks, log: log)
       finalizer_action = Actions::Finalizer.new(worktrees: worktrees, **shared_action_dependencies)
+      splitter_action = Actions::Splitter.new(worktrees: worktrees, **shared_action_dependencies)
       task_engine = TaskEngine.new(
         state: state,
         github: github,
@@ -164,6 +165,7 @@ module Ghwatch
         worker_action: worker_action,
         reviewer_action: reviewer_action,
         finalizer_action: finalizer_action,
+        splitter_action: splitter_action,
         worktrees: worktrees,
         config: config,
         log: log,

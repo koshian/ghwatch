@@ -3,6 +3,8 @@
 module Ghwatch
   class IssueTriage
     QUESTION_STATUSES = %w[blocked discussion].freeze
+    # Statuses that start a task: split starts with the splitter.
+    START_STATUSES = %w[ready split].freeze
     def initialize(project:, config:, state:, github:, roles:, worktrees:, context_builder:, log: Log.new, screening: nil)
       @project = project
       @config = config
@@ -105,7 +107,7 @@ module Ghwatch
     end
 
     def ready_numbers(numbers, previous)
-      numbers.select { |number| previous[number]&.fetch(:status) == "ready" }.sort
+      numbers.select { |number| START_STATUSES.include?(previous[number]&.fetch(:status)) }.sort
     end
 
     # The latest merge or issue close, read once per run.
@@ -175,10 +177,16 @@ module Ghwatch
 
         size = Estimates.size(assessment["size"])
         size_basis = assessment["size_basis"]&.to_s
-        # Too large for one PR: it waits for a maintainer to agree on a split.
+        # Too large for one PR: the splitter cuts it first.
         if status == "ready" && size && size >= Estimates::SPLIT
-          @log.info("[issue-#{number}] triage estimated size #{size}; it must be split before work starts")
-          status = "discussion"
+          @log.info("[issue-#{number}] triage estimated size #{size}; it is split before work starts")
+          status = "split"
+        end
+        if START_STATUSES.include?(status) && (waiting = split_wait(issue, references))
+          @log.info("[issue-#{number}] triage said #{status}, but it waits for #{waiting}; deferred")
+          status = "deferred"
+          reason = "waits for #{waiting}: #{reason}"
+          comment = nil
         end
 
         # Waiting for an answer to nothing never ends; the issue is judged
@@ -232,11 +240,29 @@ module Ghwatch
       @log.warn("[issue-#{number}] could not label size #{size}: #{e.message}")
     end
 
+    # A split issue waits for its parts, and a part for the parts it depends
+    # on, as their issues say now. Returns them, or nil.
+    def split_wait(issue, references)
+      return nil unless references
+
+      waits = (Github.split_plan_parts(Github.split_plan(issue["comments"])) + Github.split_dependencies(issue)).uniq
+      return nil if waits.empty?
+
+      states = references.for(issue).to_h { |item| [item["number"], item["state"]] }
+      open = waits.select { |number| states.fetch(number, "open") == "open" }
+      open.empty? ? nil : open.map { |number| "##{number}" }.join(", ")
+    end
+
     # A model's word alone does not close an issue: everything it mentions
-    # must be finished, or a maintainer must have spoken last.
+    # must be finished, its split plan's parts must be, or a maintainer must
+    # have spoken last.
     def closable?(issue, references)
       referenced = references ? references.for(issue).select { |item| item["kind"] == "issue" } : []
       return true if !referenced.empty? && referenced.all? { |item| item["state"] == "closed" && item["closedAs"] == "completed" }
+
+      parts = Github.split_plan_parts(Github.split_plan(issue["comments"]))
+      completed = referenced.select { |item| item["state"] == "closed" && item["closedAs"] == "completed" }.map { |item| item["number"] }
+      return true if !parts.empty? && (parts - completed).empty?
 
       last = Array(issue["comments"]).reject { |comment| comment.fetch("body", "").include?(Github::MARKER_PREFIX) }.last
       association = last && (last["author_association"] || last["authorAssociation"])
@@ -260,13 +286,14 @@ module Ghwatch
 
     def start_issue(number)
       branch, worktree = @worktrees.prepare(number)
-      task = Task.for_issue(number, branch: branch, worktree: worktree)
+      assessment = @state.assessment(number)
+      split = assessment&.fetch(:status, nil) == "split"
+      task = Task.for_issue(number, branch: branch, worktree: worktree, state: split ? Task::SPLITTING : "implementing")
       task.retry_at = Time.now.to_i
       task.metadata["started_at"] = Time.now.to_i
       @state.save_task(task)
-      assessment = @state.assessment(number)
       @state.start_estimate(number, size: assessment&.fetch(:size, nil), basis: assessment&.fetch(:size_basis, nil))
-      @log.info("[#{task.id}] selected for implementation")
+      @log.info("[#{task.id}] selected for #{split ? "splitting" : "implementation"}")
     rescue => e
       @log.error("could not start issue ##{number}: #{e.message}")
     end

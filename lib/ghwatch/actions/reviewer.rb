@@ -34,7 +34,7 @@ module Ghwatch
         snapshot = TaskSnapshot.capture(task: task, github: @github)
         pull_request = snapshot.pull_request || raise("PR ##{task.pr_number} is unavailable")
         task.issue_number ||= linked_issue_number(pull_request)
-        issue = task.issue_number && @github.issue(task.issue_number)
+        issue = task.issue_number && with_split_plan(@github.issue(task.issue_number))
         return if update_behind_branch(task, pull_request)
         return if skip_repeat_review(task, snapshot, pull_request)
 

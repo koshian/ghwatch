@@ -10,6 +10,14 @@ module Ghwatch
   class Github
     MARKER_PREFIX = "<!-- ghwatch:"
     FOUND_ISSUE_KIND = "found-issue"
+    # An issue split by the splitter: the plan is a comment on the parent, and
+    # each part is an issue of its own. Both stay editable on GitHub, and
+    # ghwatch reads them from there each time.
+    SPLIT_PLAN_KIND = "split-plan"
+    SPLIT_PART_KIND = "split-part"
+    # Lines in a part's body; either language is read.
+    PARENT_LINE = /^(?:Parent|親 Issue):\s*#(\d+)/
+    DEPENDS_LINE = /^(?:Depends on|依存):\s*(.+)$/
 
     def initialize(project:, command:, log: Log.new)
       @project = project
@@ -59,6 +67,36 @@ module Ghwatch
       issue.is_a?(Hash) && issue["body"].to_s.include?("#{MARKER_PREFIX}#{FOUND_ISSUE_KIND}:")
     end
 
+    def self.split_part?(issue)
+      issue.is_a?(Hash) && issue["body"].to_s.include?("#{MARKER_PREFIX}#{SPLIT_PART_KIND}:")
+    end
+
+    # The parent a part was split from.
+    def self.split_parent(issue)
+      return nil unless split_part?(issue)
+
+      issue["body"].to_s[PARENT_LINE, 1]&.to_i
+    end
+
+    # The issues a part waits for, as its body says now.
+    def self.split_dependencies(issue)
+      return [] unless split_part?(issue)
+
+      line = issue["body"].to_s[DEPENDS_LINE, 1].to_s
+      line.scan(/#(\d+)/).flatten.map(&:to_i)
+    end
+
+    # The newest split plan among an issue's comments, or nil.
+    def self.split_plan(comments)
+      Array(comments).reverse.find { |comment| comment["body"].to_s.include?("#{MARKER_PREFIX}#{SPLIT_PLAN_KIND}:") }
+    end
+
+    # The parts a split plan lists, as its task list items.
+    def self.split_plan_parts(comment)
+      comment.to_h.fetch("body", "").to_s.each_line.grep(IssueReferences::TASK_ITEM)
+        .filter_map { |line| line[/#(\d+)/, 1]&.to_i }.uniq
+    end
+
     def self.hands_off?(item, viewer:)
       return false unless item.is_a?(Hash)
 
@@ -103,7 +141,7 @@ module Ghwatch
     def issue(number)
       gh_json(
         "issue", "view", number.to_s,
-        "--json", "number,title,body,state,updatedAt,closedAt,url,author,labels,assignees"
+        "--json", "number,title,body,state,updatedAt,closedAt,url,author,labels,assignees,milestone"
       ).merge(
         "authorAssociation" => gh_api("repos/#{repo_name}/issues/#{number}")["author_association"],
         "comments" => issue_comments(number)
@@ -225,9 +263,17 @@ module Ghwatch
     end
 
     # Returns the new issue's number.
-    def create_issue(title, body, kind:, model_signature: nil)
-      url = gh("issue", "create", "--title", title, "--body", human_body(body, marker: marker_for(kind), model_signature: model_signature))
+    def create_issue(title, body, kind:, model_signature: nil, milestone: nil)
+      args = ["issue", "create", "--title", title, "--body", human_body(body, marker: marker_for(kind), model_signature: model_signature)]
+      args += ["--milestone", milestone] if milestone
+      url = gh(*args)
       Integer(url[%r{/issues/(\d+)}, 1])
+    end
+
+    # Shows the part under its parent on GitHub.
+    def add_sub_issue(parent, child)
+      id = gh_api("repos/#{repo_name}/issues/#{child}").fetch("id")
+      gh("api", "--method", "POST", "repos/#{repo_name}/issues/#{parent}/sub_issues", "-F", "sub_issue_id=#{id}")
     end
 
     def open_issue_titled(title)

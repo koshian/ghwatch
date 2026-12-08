@@ -58,6 +58,7 @@ module Ghwatch
         PR head and integrate it into your workspace before committing more. If you cannot
         access that repository, return waiting_for_human_input with the specific blocker.
 
+        #{SPLIT_PART_NOTE}
         If a human decision, clarification, reproduction detail, or environment-specific answer
         is required, do not guess. Return waiting_for_human_input with a concise complete
         question. If implementation is ready but needs real-person verification, return
@@ -109,6 +110,8 @@ module Ghwatch
         change is resolved, then review what changed since for regressions. Raise new findings
         in code that did not change only when they are real defects within the issue's scope;
         put optional improvements in a non-blocking note.
+        #{SPLIT_PART_NOTE} Review the PR against this part's scope: work that belongs to another
+        part is not missing here, and work beyond this part's scope belongs in that part.
         #{changes_since_review(task, pull_request, role)}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
@@ -137,6 +140,22 @@ module Ghwatch
 
         Pull request snapshot:
         #{JSON.pretty_generate(compact_pull_request(pull_request))}
+      TEXT
+    end
+
+    def splitter(task:, issue:, estimate:)
+      <<~TEXT
+        Triage judged this issue better done as several pull requests than as one, and you
+        are the reviewer who will review them. Decide how to cut it so that each part is a
+        pull request you would want to review: read the issue, its discussion and the code it
+        touches in this workspace (the base branch). Do not edit files or write to GitHub;
+        ghwatch files the parts as issues and posts your plan on this issue.
+        #{human_answer(task)}
+        Triage's estimate and why:
+        #{Estimates.summary(estimate)}
+
+        Issue:
+        #{JSON.pretty_generate(compact_issue(issue))}
       TEXT
     end
 
@@ -179,6 +198,10 @@ module Ghwatch
         #{Estimates.summary(estimate)}
       TEXT
     end
+
+    SPLIT_PART_NOTE = "When the issue has splitPlan, it is one part of a larger issue that ghwatch split, " \
+      "and splitPlan is the plan on the parent as it reads now: keep to this part's scope as its body says; " \
+      "the other parts are issues of their own."
 
     private
 
@@ -289,7 +312,7 @@ module Ghwatch
     def compact_issue(issue)
       return issue unless issue.is_a?(Hash)
 
-      issue.slice("number", "title", "state", "url", "body", "updatedAt").merge(
+      issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan").merge(
         "author" => login(issue["author"]),
         "authorIsMaintainer" => Github.found_issue?(issue) ? false : maintainer(issue["authorAssociation"]),
         "filedByGhwatch" => Github.found_issue?(issue) || nil,

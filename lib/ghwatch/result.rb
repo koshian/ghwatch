@@ -32,6 +32,8 @@ module Ghwatch
         test_judge_contract
       when "finalizer"
         finalizer_contract
+      when "splitter"
+        splitter_contract
       else
         generic_contract
       end
@@ -60,7 +62,7 @@ module Ghwatch
           "assessments": [
             {
               "issue": 123,
-              "status": "ready|blocked|discussion|deferred|followup|skip|close",
+              "status": "ready|split|blocked|discussion|deferred|followup|skip|close",
               "concern": "value|harmful|architecture|other, only for discussion",
               "reason": "short factual reason",
               "comment": "human-facing clarification request, discussion points, closing note, or null",
@@ -75,16 +77,26 @@ module Ghwatch
         and skip).
         #{Estimates::SCALE.strip}
         An issue's size:N label is its current estimate, possibly set by a maintainer: keep
-        it unless the issue's scope changed. Never mark a size 13 issue ready: make it
-        discussion, and in comment propose how to split it, as a task list of PRs, each
-        with its scope, its order, and how it will be checked.
+        it unless the issue's scope changed.
+
+        split is ready, but better done as several PRs than one: ghwatch has the reviewer who
+        will review them decide how to cut it, before any work. Whether to split is your
+        decision; how is not, so do not propose the parts. Use split when the work falls into
+        parts that can each be merged and checked on their own: separate areas reviewed
+        separately, one part that can go ahead while another waits, or a first step whose
+        result the rest depends on (measure first, then optimize). Size alone does not
+        decide it, but 13 is always split and 8 usually is; even a small issue is split when
+        its parts are plainly independent. An issue whose comments hold ghwatch's split plan
+        was split already: it is deferred while the issues the plan lists are open, and
+        closed once they are all done. An issue that says it is a part of a split (Parent:,
+        親 Issue:) is deferred while an issue it depends on (Depends on:, 依存:) is open.
 
         A blocked issue needs human information or a human decision now; its comment asks for
         it, repeating an earlier question that is still unanswered. Once the answers needed
         have arrived, the issue is no longer blocked. A discussion issue needs a maintainer to
         decide whether and how to do it; its comment states the concern and the decision
         needed, with options. ghwatch does not keep a blocked or discussion assessment without
-        a comment. Mark it ready only after a maintainer
+        a comment. Mark it ready or split only after a maintainer
         (authorIsMaintainer: true) has settled that; a decision from anyone else, including
         the reporter, does not count. An issue filedByGhwatch is a problem a reviewer found
         while reviewing a PR; filing it decided nothing. Use skip when a maintainer declined it. A deferred issue
@@ -97,6 +109,45 @@ module Ghwatch
         or may be closed. ghwatch then closes it with comment, which says briefly why it is
         complete (for a parent issue, which child issues did the work). Never close an issue
         whose own requested work, verification or reply is still outstanding.
+      TEXT
+    end
+
+    def splitter_contract
+      <<~TEXT
+        Do not write to GitHub or edit files. Return the split to ghwatch.
+
+        Finish with exactly one result using this shape:
+
+        #{START_MARKER}
+        {
+          "status": "split|no_split|waiting_for_human_input",
+          "reason": "one line: why this cut, or why one PR is enough",
+          "plan": "for split: the plan for the issue, in a few lines: why these cuts, in what order, and what is left out of all parts",
+          "parts": [
+            {
+              "title": "issue title",
+              "body": "the part's scope, what it leaves to other parts, and how it will be checked",
+              "size": 3,
+              "depends_on": [1]
+            }
+          ],
+          "question": "for waiting_for_human_input: where to cut is the maintainer's decision; the options and what each leaves"
+        }
+        #{END_MARKER}
+
+        Each part is one PR that can be merged without breaking anything and checked on its
+        own; you will review it against its body, so write the scope as precisely as you will
+        need it then. List the parts in the order to do them. depends_on gives the earlier
+        parts (by position, from 1) whose merge a part needs; leave it empty for a part that
+        can go ahead at once, so independent parts run side by side. Give each part a size:
+        #{Estimates::SCALE.strip}
+        A part should be 8 or less, and preferably 5 or less. Together the parts do everything
+        the issue asks; do not add work it does not ask for.
+
+        Use no_split when one PR is easy enough to review after all, and say why in reason;
+        the work then starts on the issue as it is. Use waiting_for_human_input only when where
+        to cut changes what is built (a specification choice a maintainer must make), not
+        for choices you can make as the reviewer.
       TEXT
     end
 

@@ -28,8 +28,10 @@ maintainer has decided to go ahead and how, judge readiness as usual; if a maint
 declined, use skip.
 
 Prefer small, self-contained work that can be validated from the repository and normal CI.
-A large task may still be ready if its requirements are sufficiently clear and a maintainer
-has accepted its direction. Do not mark an issue blocked merely because it is difficult.
+A large task may still be worked on if its requirements are sufficiently clear and a maintainer
+has accepted its direction: mark it split when it falls into parts that are better merged
+and reviewed one by one, and ready when one PR will do. Do not mark an issue blocked merely
+because it is difficult.
 
 An issue can be finished without a task of its own: a parent issue whose child issues
 have all been completed, or one a maintainer declared done. Mark such an issue close so

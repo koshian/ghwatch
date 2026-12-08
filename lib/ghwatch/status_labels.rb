@@ -2,7 +2,7 @@
 
 module Ghwatch
   class StatusLabels
-    STATES = (Task::WORKER_STATES + Task::REVIEW_STATES + Task::HUMAN_STATES + ["finalizing", "done"]).freeze
+    STATES = ([Task::SPLITTING] + Task::WORKER_STATES + Task::REVIEW_STATES + Task::HUMAN_STATES + ["finalizing", "done"]).freeze
     LABELS = STATES.to_h { |state| [state, "ghwatch:#{state.tr("_", "-")}"] }.freeze
     # The label a PR carries for each task state, from the same set as issues.
     # Merged or closed PRs (finalizing, done) carry none.
@@ -22,6 +22,7 @@ module Ghwatch
     TRIAGE_LABELS = {
       "ready" => ["ghwatch:ready", "0e8a16", "ghwatch triage: ready; starts when a worker is free"],
       "blocked" => ["ghwatch:blocked", "d876e3", "ghwatch triage: needs information or a decision from a person"],
+      "split" => ["ghwatch:needs-split", "5319e7", "ghwatch triage: to be split by the reviewer before work starts"],
       "discussion" => ["ghwatch:needs-discussion", "fbca04", "ghwatch: waiting for a maintainer's decision"],
       "deferred" => ["ghwatch:deferred", "c5def5", "ghwatch triage: waits for another PR, issue or release"],
       "followup" => ["ghwatch:followup", "c5def5", "ghwatch triage: waits for a person to verify, release or reply"],

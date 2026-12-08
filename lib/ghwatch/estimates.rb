@@ -24,7 +24,8 @@ module Ghwatch
     VERDICTS = {
       "hit" => ["estimate:hit", "0e8a16", "ghwatch: the work took the estimated size"],
       "under" => ["estimate:under", "d93f0b", "ghwatch: the work took more than estimated"],
-      "over" => ["estimate:over", "fbca04", "ghwatch: the work took less than estimated"]
+      "over" => ["estimate:over", "fbca04", "ghwatch: the work took less than estimated"],
+      "split" => ["estimate:split", "5319e7", "ghwatch: split into smaller issues, which carry their own estimates"]
     }.freeze
     VERDICT_LABELS = VERDICTS.values.map(&:first).freeze
 
@@ -51,8 +52,10 @@ module Ghwatch
     def label_outcome(github, number, actual, verdict)
       github.sync_issue_state_label(number, label: "actual:#{actual}", managed_labels: ACTUAL_LABELS, color: "d4c5f9",
         description: "ghwatch: the size the work turned out to be")
-      return unless verdict
+      label_verdict(github, number, verdict) if verdict
+    end
 
+    def label_verdict(github, number, verdict)
       label, color, description = VERDICTS.fetch(verdict)
       github.sync_issue_state_label(number, label: label, managed_labels: VERDICT_LABELS, color: color, description: description)
     end

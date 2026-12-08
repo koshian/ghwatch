@@ -30,7 +30,16 @@ class TriageScreeningTest < Minitest::Test
 
     def last_closed_issue_at = @closed_at
 
-    def reference(number) = {"number" => number, "kind" => "issue", "state" => "open"}
+    def reference(number)
+      state, closed_as = closed[number] ? ["closed", "completed"] : ["open", nil]
+      {"number" => number, "kind" => "issue", "state" => state, "closedAs" => closed_as}.compact
+    end
+
+    def closed = @closed ||= {}
+
+    def closed_issues = @closed_issues ||= []
+
+    def close_issue(number, **) = closed_issues << number
 
     def labels = @labels ||= []
 
@@ -73,7 +82,12 @@ class TriageScreeningTest < Minitest::Test
 
     def task_for_issue(number) = nil
 
-    def save_task(task) = @started << task.issue_number
+    def save_task(task)
+      (@states ||= {})[task.issue_number] = task.state
+      @started << task.issue_number
+    end
+
+    def task_state(number) = @states[number]
 
     def set_setting(key, value) = nil
 
@@ -201,25 +215,55 @@ class TriageScreeningTest < Minitest::Test
     assert_equal [1, 2, 3, 1, 2, 3], client.calls
   end
 
-  def test_triage_estimates_the_size_labels_it_and_keeps_a_13_from_starting
+  def test_triage_estimates_the_size_labels_it_and_has_a_13_split_first
     client = Client.new(1 => ["ready", 0.99], 2 => ["ready", 0.99], 3 => ["ready", 0.99])
     roles = Roles.new do |numbers|
       {"assessments" => [
         {"issue" => 1, "status" => "ready", "reason" => "clear", "size" => 3, "size_basis" => "one dialog"},
-        {"issue" => 2, "status" => "ready", "reason" => "clear", "size" => 13, "size_basis" => "four areas",
-         "comment" => "- [ ] PR 1: settings\n- [ ] PR 2: log view"},
+        {"issue" => 2, "status" => "ready", "reason" => "clear", "size" => 13, "size_basis" => "four areas"},
         {"issue" => 3, "status" => "ready", "reason" => "clear", "size" => 40}
       ]}
     end
-    triage(roles, client).tap { |t| def t.available_worker_slots = 2 }.run
+    triage(roles, client).tap { |t| def t.available_worker_slots = 3 }.run
 
     assert_equal [3, "one dialog"], @state.assessment(1).values_at(:size, :size_basis)
-    assert_equal "discussion", @state.assessment(2)[:status], "a 13 waits for a split"
+    assert_equal "split", @state.assessment(2)[:status], "a 13 is split before work"
     assert_nil @state.assessment(3)[:size], "a size off the scale is not kept"
     assert_equal [[1, "size:3"], [2, "size:13"]], @github.labels
-    assert_equal [[2, "- [ ] PR 1: settings\n- [ ] PR 2: log view"]], @github.comments, "the split is proposed"
-    assert_equal [1, 3], @state.started
+    assert_empty @github.comments, "triage does not propose the parts"
+    assert_equal [1, 2, 3], @state.started
+    assert_equal ["implementing", "splitting"], [@state.task_state(1), @state.task_state(2)]
     assert_equal({size: 3, basis: "one dialog"}, @state.estimate(1))
+  end
+
+  def test_a_split_issue_waits_for_its_parts_and_a_part_for_what_it_depends_on
+    plan = {"body" => "split\n\n- [ ] #5 (size 3)\n- [ ] #6 (size 5, after #5)\n\n<!-- ghwatch:split-plan:x -->"}
+    @github.issues[1] = issue(1).merge("comments" => [plan])
+    @github.issues[2] = issue(2, body: "part two\n\nParent: #1 (part 2 of 2)\nDepends on: #5\n\n<!-- ghwatch:split-part:y -->")
+    @github.issues[3] = issue(3, body: "part\n\n親 Issue: #1 (1/2)\n依存: #6\n\n<!-- ghwatch:split-part:z -->")
+    @github.closed[6] = true
+    client = Client.new(1 => ["ready", 0.5], 2 => ["ready", 0.5], 3 => ["ready", 0.5])
+    roles = Roles.new do |numbers|
+      {"assessments" => numbers.map { |number| {"issue" => number, "status" => "ready", "reason" => "clear", "size" => 3} }}
+    end
+    triage(roles, client).tap { |t| def t.available_worker_slots = 3 }.run
+
+    assert_equal "deferred", @state.assessment(1)[:status], "the plan's #5 is open"
+    assert_includes @state.assessment(1)[:reason], "waits for #5"
+    assert_equal "deferred", @state.assessment(2)[:status], "it depends on #5"
+    assert_equal "ready", @state.assessment(3)[:status], "#6 is closed"
+    assert_equal [3], @state.started
+  end
+
+  def test_a_split_issue_closes_once_its_parts_are_done
+    plan = {"body" => "- [ ] #5\n- [ ] #6\n\n<!-- ghwatch:split-plan:x -->"}
+    @github.issues = {1 => issue(1, body: "see #9").merge("comments" => [plan])}
+    @github.closed.merge!(5 => true, 6 => true)
+    client = Client.new(1 => ["close", 0.5])
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "close", "reason" => "parts done", "comment" => "done"}]} }
+    triage(roles, client).run
+
+    assert_equal [1], @github.closed_issues, "#9 is open, but it is not one of the parts"
   end
 
   def test_ready_issues_start_oldest_first_whoever_the_model_selects

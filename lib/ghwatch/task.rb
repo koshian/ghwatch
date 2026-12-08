@@ -7,6 +7,8 @@ module Ghwatch
     WORKER_STATES = %w[implementing changes_requested continuing].freeze
     REVIEW_STATES = %w[waiting_for_review waiting_for_test_build checking_test_result ready_to_merge].freeze
     HUMAN_STATES = %w[waiting_for_human_input waiting_for_human_test].freeze
+    # Before any work: the splitter decides how to cut a large issue.
+    SPLITTING = "splitting"
     TERMINAL_STATES = %w[done].freeze
 
     ATTRIBUTES = %i[
@@ -17,11 +19,11 @@ module Ghwatch
 
     attr_accessor(*ATTRIBUTES)
 
-    def self.for_issue(number, branch:, worktree:)
+    def self.for_issue(number, branch:, worktree:, state: "implementing")
       new(
         id: "issue-#{number}",
         issue_number: number,
-        state: "implementing",
+        state: state,
         branch: branch,
         worktree: worktree,
         attempts: 0,

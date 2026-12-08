@@ -23,6 +23,7 @@ module Ghwatch
     # Groups of states that react alike. A human wait belongs to the work it
     # interrupted unless the finalizer asked.
     GROUPS = {
+      splitting: "`splitting`",
       worker: "Worker states",
       review: "`waiting_for_review`",
       build: "`waiting_for_test_build`",
@@ -88,6 +89,12 @@ module Ghwatch
     }.freeze
 
     RESULTS = {
+      "splitter" => {
+        "split" => rule("done", :cleanup),
+        "no_split" => rule("implementing", :run_now),
+        "waiting_for_human_input" => rule("waiting_for_human_input", :start_wait, resume: :current),
+        "failed" => rule(nil, :retry_later)
+      },
       "worker" => {
         "waiting_for_review" => rule("waiting_for_review", :reset_review, :run_now),
         "waiting_for_human_input" => rule("waiting_for_human_input", :start_wait, resume: :current),
@@ -155,6 +162,9 @@ module Ghwatch
     }.freeze
 
     RESULT_NOTES = {
+      ["splitter", "split"] => "The parts are filed as issues under this one, with the plan as a comment on it; triage starts each part",
+      ["splitter", "no_split"] => "One PR is easy enough to review; the worker starts",
+      ["splitter", "waiting_for_human_input"] => "Where to cut is a decision for a maintainer; ask on the issue",
       ["worker", "waiting_for_review"] => "Human testing is the reviewer's decision; an older `waiting_for_human_test` result is treated alike",
       ["worker", "done"] => "The PR is open",
       ["worker", "merged"] => "`done` reported and the PR is already merged",
@@ -207,6 +217,7 @@ module Ghwatch
         wait_work: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now)
       }],
       ["issue_closed", "Issue closed by someone (tasks ghwatch started)", {
+        splitting: rule("done", :clear_wait, :cleanup),
         worker: rule("done", :clear_wait, :abandon_pr),
         review: rule("done", :clear_wait, :abandon_pr),
         checking: rule("done", :clear_wait, :abandon_pr),
@@ -217,6 +228,7 @@ module Ghwatch
         finalizing: rule("done", :clear_wait, :cleanup)
       }],
       ["handed_off", "Someone else took the issue or PR (assigned to them, or labelled `ghwatch:hands-off`)", {
+        splitting: rule("done", :clear_wait, :hand_off, :cleanup),
         worker: rule("done", :clear_wait, :hand_off, :cleanup),
         review: rule("done", :clear_wait, :hand_off, :cleanup),
         checking: rule("done", :clear_wait, :hand_off, :cleanup),
@@ -288,6 +300,7 @@ module Ghwatch
 
     def self.group(task)
       case task.state
+      when Task::SPLITTING then :splitting
       when *WORKER_STATES then :worker
       when "waiting_for_review" then :review
       when "waiting_for_test_build" then :build

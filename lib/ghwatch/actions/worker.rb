@@ -23,7 +23,7 @@ module Ghwatch
         repository_before = RepositoryState.capture(command: @command, cwd: task.worktree || @project.root)
         context = @context_builder.worker(
           task: task,
-          issue: snapshot.issue,
+          issue: with_split_plan(snapshot.issue),
           pull_request: snapshot.pull_request
         )
         outcome = @roles.run("worker", context: context, cwd: task.worktree || @project.root, task: task)

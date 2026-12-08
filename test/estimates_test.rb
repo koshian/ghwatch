@@ -64,7 +64,7 @@ class EstimatesTest < Minitest::Test
 
       estimate = state.estimate(7)
       assert_equal [5, "two review rounds", "under"], estimate.values_at(:actual_size, :actual_basis, :verdict)
-      assert_equal [[7, "actual:5", 13], [7, "estimate:under", 3]], github.labels
+      assert_equal [[7, "actual:5", 13], [7, "estimate:under", 4]], github.labels
       assert_includes log.string, "estimated 3, took 5 (under)"
 
       github.labels.clear

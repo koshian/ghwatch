@@ -10,17 +10,18 @@ module Ghwatch
     # of its own; without it, one loop runs them all.
     LANES = {
       worker: Task::WORKER_STATES,
-      review: %w[waiting_for_review checking_test_result ready_to_merge finalizing]
+      review: %w[splitting waiting_for_review checking_test_result ready_to_merge finalizing]
     }.freeze
 
     def initialize(state:, github:, human_channel:, worker_action:, reviewer_action:, finalizer_action:, config:,
-      worktrees: nil, log: Log.new, machine: nil, observer: nil, locks: TaskLocks.new)
+      splitter_action: nil, worktrees: nil, log: Log.new, machine: nil, observer: nil, locks: TaskLocks.new)
       @state = state
       @github = github
       @human_channel = human_channel
       @worker_action = worker_action
       @reviewer_action = reviewer_action
       @finalizer_action = finalizer_action
+      @splitter_action = splitter_action
       @config = config
       @worktrees = worktrees
       @log = log
@@ -149,6 +150,8 @@ module Ghwatch
       # action that schedules nothing is caught below.
       task.retry_at = nil
       case task.state
+      when Task::SPLITTING
+        @splitter_action.run(task)
       when "implementing", "changes_requested", "continuing"
         @worker_action.run(task)
       when "waiting_for_review"

@@ -36,7 +36,7 @@ module Ghwatch
         end
       end
 
-      ready = assessments.select { |_number, item| %w[ready blocked discussion deferred followup].include?(item[:status]) }
+      ready = assessments.select { |_number, item| %w[ready split blocked discussion deferred followup].include?(item[:status]) }
       return if ready.empty?
 
       @io.puts
