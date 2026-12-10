@@ -86,12 +86,23 @@ class SplitterTest < Minitest::Test
 
   def teardown = FileUtils.rm_rf(@directory)
 
-  def splitter(data, language: "ja", channel: HumanChannel.new)
+  # Records what the splitter labels for the release notes.
+  class Categories
+    attr_reader :applied
+
+    def initialize = @applied = []
+
+    def list = [{"label" => "feature", "section" => "New Features", "description" => ""}]
+
+    def apply(number, label) = @applied << [number, label]
+  end
+
+  def splitter(data, language: "ja", channel: HumanChannel.new, categories: nil)
     @roles = Roles.new(data)
     config = OpenStruct.new(retry_after: 60, human_language: language)
     Ghwatch::Actions::Splitter.new(worktrees: @worktrees, project: OpenStruct.new(root: @directory), config: config,
       state: @state, github: @github, roles: @roles, context_builder: Ghwatch::ContextBuilder.new(config: config),
-      human_channel: channel, log: Ghwatch::Log.new(StringIO.new))
+      human_channel: channel, log: Ghwatch::Log.new(StringIO.new), categories: categories)
   end
 
   def task = @task ||= Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: Ghwatch::Task::SPLITTING)
@@ -120,6 +131,14 @@ class SplitterTest < Minitest::Test
     assert_equal ["split", "split into #20 (2), #21 (5), #22 (1)"], estimate.values_at(:verdict, :actual_basis)
     assert_includes @github.labels, [7, "estimate:split"]
     assert_equal({"splitter" => 30}, estimate[:effort]["seconds"])
+  end
+
+  def test_each_part_is_labelled_for_the_release_notes_as_the_splitter_says
+    categories = Categories.new
+    parts = [PARTS[0].merge("category" => "internal"), PARTS[1].merge("category" => "feature"), PARTS[2]]
+    splitter({"status" => "split", "parts" => parts}, categories: categories).run(task)
+    assert_includes @roles.contexts.first, "Give each part a category"
+    assert_equal [[20, "internal"], [21, "feature"]], categories.applied
   end
 
   def test_a_run_that_failed_halfway_files_only_what_is_left

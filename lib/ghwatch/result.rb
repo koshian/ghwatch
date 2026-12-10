@@ -67,7 +67,8 @@ module Ghwatch
               "reason": "short factual reason",
               "comment": "human-facing clarification request, discussion points, closing note, or null",
               "size": 5,
-              "size_basis": "one line: what makes it this size"
+              "size_basis": "one line: what makes it this size",
+              "category": "the release note category label, only when the context lists the categories"
             }
           ]
         }
@@ -130,7 +131,8 @@ module Ghwatch
               "title": "issue title",
               "body": "the part's scope, what it leaves to other parts, and how it will be checked",
               "size": 3,
-              "depends_on": [1]
+              "depends_on": [1],
+              "category": "the release note category label, only when the context lists the categories"
             }
           ],
           "question": "for waiting_for_human_input: where to cut is the maintainer's decision; the options and what each leaves"
@@ -257,6 +259,7 @@ module Ghwatch
           "test_build_runs": [123456789],
           "new_issues": [{"title": "issue title", "body": "what happens, steps to reproduce, the code involved, and why it is outside this PR"}],
           "issue": 123,
+          "category": "the release note category label for what the PR changes, only when the context lists the categories",
           "no_merge": false,
           "test_preparation": {
             "commit": "full tested commit SHA",

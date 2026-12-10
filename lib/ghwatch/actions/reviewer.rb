@@ -39,7 +39,8 @@ module Ghwatch
         return if skip_repeat_review(task, snapshot, pull_request)
 
         workspace = review_workspace(task, pull_request) or return
-        context = @context_builder.reviewer(task: task, issue: issue, pull_request: pull_request, role: role)
+        context = @context_builder.reviewer(task: task, issue: issue, pull_request: pull_request, role: role,
+          categories: category_list)
         outcome = begin
           @roles.run(role, context: context, cwd: workspace, task: task)
         ensure
@@ -285,6 +286,7 @@ module Ghwatch
         role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
         remember_reviewed_head(task, pull_request, role) unless data["status"] == "retry"
         mark_no_merge(task, data)
+        @categories.apply(task.pr_number, data["category"]) if @categories && data["category"] && data["status"] != "retry"
         case data["status"]
         when "merge"
           post_review_body(task, data["body"], outcome, kind: "review-ok")

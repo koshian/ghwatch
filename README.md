@@ -697,6 +697,25 @@ was, and the worker and reviewer are told not to ask again. The finalizer does n
 parent when its own PR merges; it waits for the parts like any split issue. An issue that is
 open again after a PR of its own goes to the splitter before more work starts on it.
 
+### Release note categories
+
+GitHub's generated release notes sort merged PRs into sections by label, as the repository's
+`.github/release.yml` (or `.yaml`) says under `changelog.categories`. When the default branch
+has that file, ghwatch keeps one of its labels on each change, with no extra model call:
+
+- triage gives each issue with work left the category that fits its purpose and what users
+  will notice, and the splitter gives one to each part it files;
+- a new PR takes its issue's label;
+- the reviewer gives the category of what the PR actually changes, and ghwatch relabels the PR
+  if it differs. The worker is told the PR title becomes a line of the release notes, and the
+  reviewer suggests a better title when it would not tell users what changed.
+
+The categories are the labels the file lists, with the descriptions of those labels in the
+repository; `*` and ghwatch's own labels (`ghwatch:*`, `size:*`, `estimate:*`) are left out.
+ghwatch only replaces a category label it put itself: a label a person put stays, and so does
+one a PR took from an issue a person labelled. ghwatch never edits `release.yml`. Without it,
+nothing is labelled. Project-specific rules for choosing go in prompt overrides (see above).
+
 ## Pull requests
 
 When `review_all_open_prs = true`, ghwatch also creates review tasks for open non-draft pull

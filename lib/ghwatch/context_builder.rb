@@ -8,7 +8,7 @@ module Ghwatch
       @config = config
     end
 
-    def triage(candidates:, previous_assessments:)
+    def triage(candidates:, previous_assessments:, categories: nil)
       <<~TEXT
         You are triaging GitHub issues for autonomous work.
 
@@ -22,6 +22,7 @@ module Ghwatch
         is over, so judge what remains rather than repeating the wait.
 
         Previous assessments may be stale; re-evaluate them against the current discussion.
+        #{release_categories(categories, :triage)}
 
         Previous assessments:
         #{JSON.pretty_generate(previous_assessments)}
@@ -31,10 +32,11 @@ module Ghwatch
       TEXT
     end
 
-    def worker(task:, issue:, pull_request:, split_note: nil)
+    def worker(task:, issue:, pull_request:, split_note: nil, categories: nil)
       <<~TEXT
         You are the implementation worker for one durable ghwatch task.
         #{human_answer(task)}#{split_note}
+        #{release_categories(categories, :worker)}
         Task state: #{task.state}
         Assigned issue: #{task.issue_number || "none"}
         Current pull request: #{task.pr_number || "none"}
@@ -72,7 +74,7 @@ module Ghwatch
       TEXT
     end
 
-    def reviewer(task:, issue:, pull_request:, role: "reviewer")
+    def reviewer(task:, issue:, pull_request:, role: "reviewer", categories: nil)
       <<~TEXT
         Review the pull request as an independent reviewer. Read AGENTS.md and relevant project
         specifications. Inspect the current PR diff, CI/check state, review discussion, and the
@@ -113,6 +115,7 @@ module Ghwatch
         #{SPLIT_PART_NOTE} Review the PR against this part's scope: work that belongs to another
         part is not missing here, and work beyond this part's scope belongs in that part.
         #{split_declined(task)}
+        #{release_categories(categories, :reviewer)}
         #{changes_since_review(task, pull_request, role)}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
@@ -144,13 +147,14 @@ module Ghwatch
       TEXT
     end
 
-    def splitter(task:, issue:, estimate:, pull_request: nil)
+    def splitter(task:, issue:, estimate:, pull_request: nil, categories: nil)
       <<~TEXT
         #{splitter_situation(task, pull_request)}
         You are the reviewer who will review the parts. Decide how to cut it so that each part
         is a pull request you would want to review: read the issue, its discussion and the code
         it touches in this workspace. Do not edit files or write to GitHub; ghwatch files the
         parts as issues and posts your plan on this issue.
+        #{release_categories(categories, :splitter)}
         #{human_answer(task)}
         The estimate and the effort so far:
         #{Estimates.summary(estimate)}
@@ -206,6 +210,34 @@ module Ghwatch
       "the other parts are issues of their own."
 
     private
+
+    RELEASE_CATEGORY_USES = {
+      triage: "Give category for each issue with work left: the label that fits the change it asks for, by its " \
+        "purpose and what users will notice. An issue that has one of these labels already keeps it unless its " \
+        "scope changed; ghwatch never replaces a label a person put.",
+      worker: "The PR title is a line of the release notes under its category, read by users: say what was " \
+        "added, improved or fixed as they will notice it, not how it was done.",
+      reviewer: "Give category: the label that fits what this PR actually changes, which may differ from its " \
+        "issue's. ghwatch labels the PR with it, but keeps a label a person put; if such a label does not fit, say " \
+        "so in body. The PR title is a line of the release notes, read by users: if it would not tell them what " \
+        "was added, improved or fixed, suggest a better one in body (by itself this does not block a merge).",
+      splitter: "Give each part a category: the label that fits the change the part makes, by its purpose and " \
+        "what users will notice."
+    }.freeze
+    RELEASE_CATEGORY_NONE = " When none of them fits, give null: the change then goes to the release notes' other changes."
+
+    # The labels GitHub sorts merged PRs by in its generated release notes,
+    # as the repository defines them; nothing when it defines none.
+    def release_categories(categories, use)
+      return "" if Array(categories).empty?
+
+      lines = categories.map do |category|
+        description = category["description"].to_s.empty? ? "" : ": #{category["description"]}"
+        "- #{category["label"]} (section \"#{category["section"]}\")#{description}"
+      end
+      "Release note categories (labels GitHub sorts merged PRs by in its generated release notes):\n" \
+        "#{lines.join("\n")}\n#{RELEASE_CATEGORY_USES.fetch(use)}#{RELEASE_CATEGORY_NONE unless use == :worker}"
+    end
 
     def splitter_situation(task, pull_request)
       resume = task.metadata["split_resume"]

@@ -22,7 +22,7 @@ module Ghwatch
         issue = with_split_plan(@github.issue(task.issue_number))
         pull_request = (during_work?(task) && task.pr_number) ? @github.pull_request(task.pr_number) : nil
         context = @context_builder.splitter(task: task, issue: issue, estimate: @state.estimate(task.issue_number),
-          pull_request: pull_request)
+          pull_request: pull_request, categories: category_list)
         # The splitter reads the code; it changes nothing.
         cwd = (task.worktree && File.directory?(task.worktree)) ? task.worktree : @project.root
         outcome = @roles.run("splitter", context: context, cwd: cwd, task: task)
@@ -123,7 +123,8 @@ module Ghwatch
         first = kept ? KEPT : 1
         parts.first(MAX_PARTS).each_with_index.map do |part, index|
           depends = Array(part["depends_on"]).filter_map { |value| Integer(value, exception: false) }.select { |value| value.between?(first, index) }
-          {"title" => part["title"].strip, "body" => part["body"].strip, "size" => Estimates.size(part["size"]), "depends_on" => depends.uniq}
+          {"title" => part["title"].strip, "body" => part["body"].strip, "size" => Estimates.size(part["size"]), "depends_on" => depends.uniq,
+           "category" => part["category"]}
         end
       end
 
@@ -151,6 +152,7 @@ module Ghwatch
         @log.info("[#{task.id}] filed part #{index + 1} of #{total} as ##{number}: #{part["title"]}")
         best_effort(task, "link ##{number} under ##{parent}") { @github.add_sub_issue(parent, number) }
         best_effort(task, "label ##{number} with its size") { Estimates.label_size(@github, number, part["size"]) } if part["size"]
+        @categories.apply(number, part["category"]) if @categories && part["category"]
         number
       end
 

@@ -127,6 +127,7 @@ module Ghwatch
       roles = RoleRunner.new(config: config, command: command, prompt_store: prompts, log: log, verbose: options[:verbose])
       worktrees = WorktreeManager.new(project: project, config: config, github: github, command: command, log: log)
       context_builder = ContextBuilder.new(config: config)
+      categories = ReleaseCategories.new(github: github, state: state, log: log)
       human_channel = HumanChannel.new(github: github, config: config)
       issue_triage = IssueTriage.new(
         project: project,
@@ -136,7 +137,8 @@ module Ghwatch
         roles: roles,
         worktrees: worktrees,
         context_builder: context_builder,
-        log: log
+        log: log,
+        categories: categories
       )
       review_intake = ReviewIntake.new(config: config, state: state, github: github, log: log)
 
@@ -148,7 +150,8 @@ module Ghwatch
         roles: roles,
         context_builder: context_builder,
         human_channel: human_channel,
-        log: log
+        log: log,
+        categories: categories
       }
       worker_action = Actions::Worker.new(worktrees: worktrees, command: command, **shared_action_dependencies)
       test_builds = TestBuilds.new(github: github)

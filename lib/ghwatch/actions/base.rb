@@ -3,7 +3,8 @@
 module Ghwatch
   module Actions
     class Base
-      def initialize(project:, config:, state:, github:, roles:, context_builder:, human_channel:, log: Log.new, machine: nil)
+      def initialize(project:, config:, state:, github:, roles:, context_builder:, human_channel:, log: Log.new, machine: nil,
+        categories: nil)
         @project = project
         @config = config
         @state = state
@@ -13,6 +14,7 @@ module Ghwatch
         @human_channel = human_channel
         @log = log
         @machine = machine
+        @categories = categories
       end
 
       private
@@ -51,6 +53,20 @@ module Ghwatch
       rescue => e
         @log.warn("[#{task.id}] could not label PR ##{task.pr_number} #{Github::NO_MERGE_LABEL}: #{e.message}")
       end
+
+      # A new PR takes its issue's release note category, as the person or
+      # ghwatch who put it; the reviewer then checks it against the change.
+      def carry_category(task)
+        return unless @categories&.enabled? && task.issue_number && task.pr_number
+        return unless @categories.of(@github.labels_of(task.pr_number)).empty?
+
+        label = @categories.of(@github.labels_of(task.issue_number)).first or return
+        @categories.apply(task.pr_number, label, mine: @categories.mine?(task.issue_number, label))
+      rescue => e
+        @log.warn("[#{task.id}] could not carry the issue's release note category to PR ##{task.pr_number}: #{e.message}")
+      end
+
+      def category_list = @categories&.list
 
       # A part of a split issue carries its parent's plan, as it reads on
       # GitHub now, so work and review keep to the part's place in it.

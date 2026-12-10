@@ -158,6 +158,26 @@ module Ghwatch
        "closedAt" => (state == "open") ? nil : ((pull && pull["merged_at"]) || item["closed_at"])}.compact
     end
 
+    # A file as it is on the default branch, or nil when there is none.
+    def default_branch_file(path)
+      item = gh_api("repos/#{repo_name}/contents/#{path}")
+      (item["encoding"] == "base64") ? item["content"].to_s.unpack1("m").force_encoding(Encoding::UTF_8) : item["content"]
+    rescue => e
+      raise unless e.message.include?("Not Found") || e.message.include?("HTTP 404")
+
+      nil
+    end
+
+    # The repository's labels, with their descriptions.
+    def repository_labels
+      gh_api_paginated("repos/#{repo_name}/labels?per_page=100").map { |item| item.slice("name", "description") }
+    end
+
+    # The labels an issue or PR has now.
+    def labels_of(number)
+      gh_api_paginated("repos/#{repo_name}/issues/#{number}/labels?per_page=100").map { |item| item.fetch("name") }
+    end
+
     def issue_comments(number)
       gh_api_paginated("repos/#{repo_name}/issues/#{number}/comments?per_page=100")
     end

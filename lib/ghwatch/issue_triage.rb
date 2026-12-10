@@ -5,7 +5,8 @@ module Ghwatch
     QUESTION_STATUSES = %w[blocked discussion].freeze
     # Statuses that start a task: split starts with the splitter.
     START_STATUSES = %w[ready split].freeze
-    def initialize(project:, config:, state:, github:, roles:, worktrees:, context_builder:, log: Log.new, screening: nil)
+    def initialize(project:, config:, state:, github:, roles:, worktrees:, context_builder:, log: Log.new, screening: nil,
+      categories: nil)
       @project = project
       @config = config
       @state = state
@@ -15,6 +16,7 @@ module Ghwatch
       @context_builder = context_builder
       @log = log
       @screening = screening || IssueScreening.new(config: config, log: log)
+      @categories = categories
     end
 
     # Runs whenever ghwatch has nothing else to do: issues are looked for
@@ -58,7 +60,8 @@ module Ghwatch
       unless changed.empty?
         context = @context_builder.triage(
           candidates: changed.map { |issue| issue.merge("referenced" => references.for(issue)) },
-          previous_assessments: changed.to_h { |issue| [issue["number"], previous[issue["number"]]] }
+          previous_assessments: changed.to_h { |issue| [issue["number"], previous[issue["number"]]] },
+          categories: @categories&.list
         )
         outcome = @roles.run("triage", context: context, cwd: @project.root)
         unless outcome.success?
@@ -242,6 +245,8 @@ module Ghwatch
           size_basis: size_basis
         )
         label_size(number, size) if size && size != previous&.fetch(:size, nil)
+        # Release note sections sort the changes still to be made.
+        @categories&.apply(number, assessment["category"]) unless %w[close skip].include?(status) || assessment["category"].nil?
       end
     end
 

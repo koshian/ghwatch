@@ -143,11 +143,11 @@ class TriageScreeningTest < Minitest::Test
 
   def issue(number, body: "body") = {"number" => number, "title" => "Issue #{number}", "body" => body, "comments" => []}
 
-  def triage(roles, client)
+  def triage(roles, client, categories: nil)
     screening = Ghwatch::IssueScreening.new(config: @config, log: Ghwatch::Log.new(@log), client: client)
     Ghwatch::IssueTriage.new(project: OpenStruct.new(root: "."), config: @config, state: @state, github: @github,
       roles: roles, worktrees: @worktrees, context_builder: Ghwatch::ContextBuilder.new(config: @config),
-      log: Ghwatch::Log.new(@log), screening: screening)
+      log: Ghwatch::Log.new(@log), screening: screening, categories: categories)
   end
 
   def assessed(numbers, status: "deferred")
@@ -321,6 +321,31 @@ class TriageScreeningTest < Minitest::Test
     assert_equal "deferred", @state.assessment(1)[:status]
     assert_includes @state.assessment(1)[:reason], "split into #5, #6"
     assert_empty @state.started
+  end
+
+  class Categories
+    attr_reader :applied
+
+    def initialize = @applied = []
+
+    def list = [{"label" => "bug", "section" => "Bug Fixes", "description" => "Something isn't working"}]
+
+    def apply(number, label) = @applied << [number, label]
+  end
+
+  # Triage labels the issues with work left for the release notes; one to be
+  # closed or skipped makes no change.
+  def test_triage_labels_issues_with_work_left_for_the_release_notes
+    categories = Categories.new
+    client = Client.new(1 => ["ready", 0.5], 2 => ["ready", 0.5], 3 => ["ready", 0.5])
+    roles = Roles.new do
+      {"assessments" => [{"issue" => 1, "status" => "ready", "reason" => "clear", "size" => 2, "category" => "bug"},
+        {"issue" => 2, "status" => "skip", "reason" => "declined", "category" => "bug"},
+        {"issue" => 3, "status" => "deferred", "reason" => "later", "size" => 3}]}
+    end
+    triage(roles, client, categories: categories).run
+    assert_includes roles.contexts.first, "- bug (section \"Bug Fixes\"): Something isn't working"
+    assert_equal [[1, "bug"]], categories.applied
   end
 
   def test_ready_issues_start_oldest_first_whoever_the_model_selects

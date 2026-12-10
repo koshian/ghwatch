@@ -25,7 +25,8 @@ module Ghwatch
           task: task,
           issue: with_split_plan(snapshot.issue),
           pull_request: snapshot.pull_request,
-          split_note: split_note(task)
+          split_note: split_note(task),
+          categories: category_list
         )
         outcome = @roles.run("worker", context: context, cwd: task.worktree || @project.root, task: task)
         remember_outcome(task, outcome)
@@ -78,6 +79,7 @@ module Ghwatch
 
           task.pr_number = pull_request.fetch("number")
           mark_no_merge(task, data)
+          carry_category(task)
           task.metadata["test_preparation"] = data["test_preparation"]
           task.metadata["human_test_request"] = (data["status"] == "waiting_for_human_test") ? data.fetch("question") : nil
           return if unready_handoff(task, pull_request, outcome)
