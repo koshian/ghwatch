@@ -623,7 +623,10 @@ To plan work by milestone, list the ones to work on now in `triage.active_milest
 Issue in any other milestone is left for later: triage does not read it, so it never starts,
 and it carries `ghwatch:deferred`. Issues without a milestone are triaged as usual, and with
 the setting absent milestones do not matter. Moving an Issue to an active milestone, or
-adding its milestone to the list, makes it a triage candidate again. This decides only what
+adding its milestone to the list, makes it a triage candidate again. Triage is told each
+issue's milestone and which ones are active, so an issue put off to a milestone now active no
+longer waits for it; when the list changes, every issue is judged again by the LLM rather than
+kept as screening last judged it. This decides only what
 starts: a task already running on an Issue goes on, whatever its milestone becomes.
 
 Triage asks whether an issue should be done before whether it can be. Proposals of

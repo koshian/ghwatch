@@ -33,6 +33,7 @@ module Ghwatch
       # long as ghwatch does.
       remove_instance_variable(:@last_resolved_at) if defined?(@last_resolved_at)
       @done_at = nil
+      note_milestones
       candidates = candidate_issues
       return if candidates.empty?
 
@@ -90,6 +91,8 @@ module Ghwatch
     def current?(number, previous)
       assessed = previous[:updated_at].to_i
       return false if Time.now.to_i - assessed >= @config.reassess_after
+      # The milestones worked on changed since: what was put off may be due.
+      return false if before_milestones?(previous)
       # Its task finished since, yet the issue is open: reopened, or waiting
       # for a person to verify.
       return false if done_at[number].to_i > assessed
@@ -126,11 +129,33 @@ module Ghwatch
       end
     end
 
-    # Saves what the decision model settles and returns the rest.
+    MILESTONES_KEY = "active_milestones"
+    MILESTONES_CHANGED_KEY = "active_milestones_changed_at"
+
+    # When the milestones ghwatch works on change, every assessment made
+    # before is judged again: an issue put off to a milestone now worked on
+    # waits no longer.
+    def note_milestones
+      active = JSON.generate(Array(@config.active_milestones).sort)
+      return if @state.setting(MILESTONES_KEY) == active
+
+      @log.info("triage: the active milestones are now #{active}; judging every issue again") if @state.setting(MILESTONES_KEY)
+      @state.set_setting(MILESTONES_KEY, active)
+      @state.set_setting(MILESTONES_CHANGED_KEY, assessed_at)
+    end
+
+    def before_milestones?(previous)
+      previous && previous[:updated_at].to_i < @state.setting(MILESTONES_CHANGED_KEY).to_i
+    end
+
+    # Saves what the decision model settles and returns the rest. An issue
+    # judged before the milestones changed goes to the LLM: screening would
+    # keep it waiting for what has come.
     def screen(issues, previous, references)
       return issues unless @screening.enabled? && !issues.empty?
 
-      settled = @screening.settle(issues, open_pull_requests: @github.open_pull_requests, previous: previous,
+      fresh = issues.reject { |issue| before_milestones?(previous[issue["number"]]) }
+      settled = @screening.settle(fresh, open_pull_requests: @github.open_pull_requests, previous: previous,
         references: references)
       issues.reject do |issue|
         number = issue["number"]

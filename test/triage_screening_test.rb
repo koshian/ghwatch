@@ -91,9 +91,12 @@ class TriageScreeningTest < Minitest::Test
 
     def task_state(number) = @states[number]
 
-    def set_setting(key, value) = nil
+    # Kept only by a test that sets it to a hash.
+    attr_accessor :settings
 
-    def setting(key) = nil
+    def set_setting(key, value) = settings && (settings[key] = value)
+
+    def setting(key) = settings&.fetch(key, nil)
   end
 
   class Roles
@@ -186,6 +189,38 @@ class TriageScreeningTest < Minitest::Test
     @state.backdate(2, 2 * 86_400)
     triage(roles, client).run
     assert_equal [1, 2, 3, 1, 2], client.calls
+  end
+
+  # Put off to 1.3.0 and screened as deferred since; once ghwatch works on
+  # 1.3.0, the LLM judges it again, told which milestones are worked on.
+  def test_issues_are_judged_again_by_the_llm_when_the_active_milestones_change
+    @state.settings = {}
+    @github.issues = {1 => issue(1).merge("milestone" => {"title" => "1.3.0"})}
+    client = Client.new(1 => ["deferred", 0.95])
+    roles = Roles.new { |numbers| assessed(numbers) }
+    @config = Ghwatch::Config.new(@config.data.merge("triage" => @config.data["triage"].merge("active_milestones" => ["1.2.0", "1.3.0"])))
+    triage(roles, client).run
+    assert_equal 1, roles.calls.size, "the first judgement goes to the LLM"
+    assert_includes roles.contexts.last, "ghwatch now works on the milestone(s) 1.2.0, 1.3.0"
+    assert_includes roles.contexts.last, "\"milestone\": \"1.3.0\""
+
+    @state.settings["active_milestones_changed_at"] -= 100
+    @state.backdate(1, 10)
+    @github.merged_at = Time.now.to_i - 5
+    triage(roles, client).run
+    assert_equal [1, 1], client.calls, "screening keeps it deferred"
+    assert_equal 1, roles.calls.size
+
+    @state.backdate(1, 10)
+    @github.merged_at = nil
+    @config = Ghwatch::Config.new(@config.data.merge("triage" => @config.data["triage"].merge("active_milestones" => ["1.3.0"])))
+    triage(roles, client).run
+    assert_equal 2, roles.calls.size, "judged before the change: the LLM judges it again"
+    assert_equal [1, 1], client.calls
+    assert_includes roles.contexts.last, "put it off to 1.3.0 is no reason to defer it now"
+
+    triage(roles, client).run
+    assert_equal 2, roles.calls.size, "judged since the change: it stands"
   end
 
   def test_one_triage_sees_merges_made_after_its_earlier_runs

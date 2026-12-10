@@ -22,6 +22,7 @@ module Ghwatch
         is over, so judge what remains rather than repeating the wait.
 
         Previous assessments may be stale; re-evaluate them against the current discussion.
+        #{active_milestones_note}
         #{release_categories(categories, :triage)}
 
         Previous assessments:
@@ -211,6 +212,17 @@ module Ghwatch
 
     private
 
+    # Issues are put off to a milestone; once ghwatch works on it, they wait
+    # no longer, whatever the comment that put them off says.
+    def active_milestones_note
+      active = @config.respond_to?(:active_milestones) ? Array(@config.active_milestones) : []
+      return "" if active.empty?
+
+      "ghwatch now works on the milestone(s) #{active.join(", ")}; each candidate's milestone says where it is. " \
+        "An issue in one of them is not waiting for that milestone: a decision or comment that put it off to " \
+        "#{active.join(" or ")} is no reason to defer it now. Judge what else it waits for."
+    end
+
     RELEASE_CATEGORY_USES = {
       triage: "Give category for each issue with work left: the label that fits the change it asks for, by its " \
         "purpose and what users will notice. An issue that has one of these labels already keeps it unless its " \
@@ -384,6 +396,7 @@ module Ghwatch
         "authorIsMaintainer" => Github.found_issue?(issue) ? false : maintainer(issue["authorAssociation"]),
         "filedByGhwatch" => Github.found_issue?(issue) || nil,
         "labels" => Array(issue["labels"]).map { |label| label["name"] },
+        "milestone" => issue.dig("milestone", "title"),
         "assignees" => Array(issue["assignees"]).map { |assignee| login(assignee) },
         "comments" => compact_comments(issue["comments"])
       ).compact
