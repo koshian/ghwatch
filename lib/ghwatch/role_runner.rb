@@ -3,9 +3,10 @@
 module Ghwatch
   class RoleRunner
     # seconds: how long the agents ran, fallbacks included, for measuring
-    # how much work an issue took.
-    Outcome = Data.define(:success, :role, :runner, :model, :data, :error_kind, :error, :raw_output, :seconds) do
-      def initialize(seconds: nil, **fields) = super
+    # how much work an issue took. retry_at: when every model the role may
+    # use ran out of its quota, when the first comes back.
+    Outcome = Data.define(:success, :role, :runner, :model, :data, :error_kind, :error, :raw_output, :seconds, :retry_at) do
+      def initialize(seconds: nil, retry_at: nil, **fields) = super
 
       def success?
         success
@@ -22,7 +23,10 @@ module Ghwatch
       "opencode" => Runners::OpenCode
     }.freeze
 
-    def initialize(config:, command:, prompt_store:, log: Log.new, verbose: false)
+    def initialize(config:, command:, prompt_store:, log: Log.new, verbose: false, limits: ModelLimits.new,
+      clock: -> { Time.now.to_i })
+      @limits = limits
+      @clock = clock
       @config = config
       @command = command
       @prompt_store = prompt_store
@@ -37,7 +41,17 @@ module Ghwatch
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       elapsed = -> { (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round }
 
+      resets = []
+
       role_config.models.each_with_index do |target, index|
+        if (back = @limits.until(target.runner, target.model))
+          resets << back
+          last_outcome = failure(role, target, "quota", "out of quota until #{Time.at(back)}; not run", "")
+          next if index < role_config.models.length - 1 && target.fallback_on.include?("quota")
+
+          break
+        end
+
         runner = build_runner(target.runner)
         task_details = if task
           " [#{task.id}] Issue #{task.issue_number ? "##{task.issue_number}" : "none"}, " \
@@ -80,6 +94,7 @@ module Ghwatch
             invocation.diagnostics.strip,
             invocation.output
           )
+          resets << out_of_quota(target, invocation.diagnostics) if invocation.error_kind == "quota"
         end
 
         next_target_exists = index < role_config.models.length - 1
@@ -89,7 +104,9 @@ module Ghwatch
         @log.warn("[#{role}] #{target.runner}:#{target.model} failed with #{last_outcome.error_kind}; trying fallback")
       end
 
-      return last_outcome.with(seconds: elapsed.call) if last_outcome
+      # Out of quota to the last model: wait for the first to come back.
+      retry_at = (last_outcome&.error_kind == "quota") ? resets.min : nil
+      return last_outcome.with(seconds: elapsed.call, retry_at: retry_at) if last_outcome
 
       Outcome.new(
         success: false,
@@ -104,6 +121,15 @@ module Ghwatch
     end
 
     private
+
+    # Not run again until the time its CLI said, or retry_after when it did
+    # not say.
+    def out_of_quota(target, diagnostics)
+      back = QuotaReset.parse(diagnostics, now: Time.at(@clock.call)) || @clock.call + @config.retry_after
+      @limits.limit(target.runner, target.model, back)
+      @log.warn("[#{target.runner}:#{target.model}] out of quota until #{Time.at(back)}")
+      back
+    end
 
     def build_runner(name)
       klass = RUNNER_CLASSES.fetch(name) { raise Config::Error, "unsupported runner: #{name}" }

@@ -69,7 +69,7 @@ module Ghwatch
 
     EFFECTS = {
       run_now: "run now",
-      retry_later: "retry after `retry_after`",
+      retry_later: "retry after `retry_after` (when every model is out of quota, once the first comes back)",
       retry_after_checks: "retry after `checks_poll_interval`",
       no_retry: "wait for an event",
       start_wait: "start waiting",
@@ -548,7 +548,10 @@ module Ghwatch
     def perform(effect, task, context)
       case effect
       when :run_now then task.retry_at = Time.now.to_i
-      when :retry_later then task.schedule_retry(after: @config.retry_after)
+      when :retry_later
+        # A wait with a known end (every model out of quota until then).
+        until_at = context.is_a?(Hash) ? context[:retry_at] : nil
+        until_at ? (task.retry_at = until_at.to_i) : task.schedule_retry(after: @config.retry_after)
       when :retry_after_checks then task.schedule_retry(after: @config.checks_poll_interval)
       when :no_retry then task.retry_at = nil
       when :start_wait

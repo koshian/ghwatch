@@ -29,9 +29,11 @@ module Ghwatch
         machine.apply_result(task, role, result, context)
       end
 
+      # Out of quota on every model: tried again once the first comes back.
       def retry_failed_role(task, outcome, role)
         task.last_error = "#{outcome.error_kind}: #{outcome.error}"
-        decide(task, role, "failed")
+        retry_at = outcome.respond_to?(:retry_at) ? outcome.retry_at : nil
+        decide(task, role, "failed", retry_at ? {retry_at: retry_at} : {})
         @state.save_task(task)
       end
 

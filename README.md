@@ -277,6 +277,12 @@ capacity/quota condition. Ordinary command failures do not silently fall through
 Claude's limit messages ("You've hit your weekly / session / 5-hour limit") are classified
 as `quota`, so they also trigger a fallback when `quota` is listed in `fallback_on`.
 
+A model out of quota is not run again until its CLI says it comes back ("resets 7:50pm
+(Asia/Tokyo)", "try again at 11:49 AM", "try again in 2 hours"; `retry_after` when it does not
+say), so the role goes straight to the next model meanwhile. When every model a role may use
+is out, the task (or triage) waits until the first one is back rather than trying again every
+`retry_after`. The times are kept in the state database, so a restart remembers them.
+
 `test_judge` reads a person's answer to a reviewer's test request (see below). It needs no
 build or workspace, so a light model will do; without `[roles.test_judge]` it runs on the
 reviewer's models.

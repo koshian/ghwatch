@@ -25,6 +25,8 @@ module Ghwatch
     def run
       available_slots = available_worker_slots
       return if available_slots.zero?
+      # Every triage model is out of quota until then.
+      return if @not_before && Time.now.to_i < @not_before
 
       # Assessments are stamped with when the run started: a PR merged while
       # the model was thinking may not be in what it saw.
@@ -66,7 +68,8 @@ module Ghwatch
         )
         outcome = @roles.run("triage", context: context, cwd: @project.root)
         unless outcome.success?
-          @log.warn("triage failed; will retry later")
+          @not_before = outcome.respond_to?(:retry_at) ? outcome.retry_at : nil
+          @log.warn("triage failed; will retry #{@not_before ? "at #{Time.at(@not_before)}, when a model is back" : "later"}")
           return
         end
 

@@ -204,7 +204,7 @@ the first one with a rule for the task's group is applied.
 | `narrow` | `changes_requested` (no PR: `continuing`); forget where the work was; run now | During the work: the rest is filed as parts, and the worker narrows its work to what this issue keeps |
 | `no_split` | the state before splitting (before any work: `implementing`); forget where the work was; forget the last review; run now | One PR is enough after all: the work starts, or goes on where it was (reviewed again) |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes the current state; start waiting | Where to cut is a decision for a maintainer; ask on the issue |
-| `failed` | unchanged; retry after `retry_after` |  |
+| `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 
 **worker**
 
@@ -212,18 +212,18 @@ the first one with a rule for the task's group is applied.
 | --- | --- | --- |
 | `waiting_for_review` | `waiting_for_review`; forget the last review; run now | Human testing is the reviewer's decision; an older `waiting_for_human_test` result is treated alike |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes the current state; start waiting |  |
-| `continue` | `continuing` (after 3 in a row: ask a person, resuming `continuing`); count a `continue`; retry after `retry_after` |  |
+| `continue` | `continuing` (after 3 in a row: ask a person, resuming `continuing`); count a `continue`; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 | `done` | `waiting_for_review`; run now | The PR is open |
 | `merged` | `finalizing` (no issue: `done`); run now | `done` reported and the PR is already merged |
 | `deferred` | `done`; remove worktrees | The issue's assessment becomes `deferred` |
 | `needs_split` | `splitting`; remember where the work was; run now | The issue turned out to be more than one PR; the splitter decides what this task keeps |
-| `no_pr` | `continuing`; retry after `retry_after` | Ready reported, but no PR exists |
+| `no_pr` | `continuing`; retry after `retry_after` (when every model is out of quota, once the first comes back) | Ready reported, but no PR exists |
 | `no_pr_limit` | `waiting_for_human_input`; resumes `continuing`; start waiting | Ready reported without a PR 3 times in a row; ask on the issue |
 | `no_change_needed` | `waiting_for_human_input`; resumes `continuing`; start waiting | Done without a change or a PR; post what the worker found on the issue and let a person decide |
-| `no_change` | unchanged; retry after `retry_after` | `continue` without any change to the repository or the PR |
+| `no_change` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | `continue` without any change to the repository or the PR |
 | `not_handed_off` | `continuing`; run now | Handed to review with tracked changes or unpushed commits left; sent back once to finish |
 | `handoff_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | Still not ready to merge as handed over after being sent back; ask on the PR |
-| `failed` | unchanged; retry after `retry_after` |  |
+| `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 
 **reviewer**
 
@@ -233,16 +233,16 @@ the first one with a rule for the task's group is applied.
 | `merge` | `ready_to_merge`; run now | Approved; with `auto_merge` off a person merges |
 | `split` | `splitting`; remember where the work was; run now | The PR is a good part of an issue too large for one PR; the splitter decides what it keeps |
 | `changes_requested` | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: the latest review; count a rework round; run now |  |
-| `author_changes` | `waiting_for_review`; retry after `retry_after` | Changes requested on a PR ghwatch only reviews; its author makes them |
+| `author_changes` | `waiting_for_review`; retry after `retry_after` (when every model is out of quota, once the first comes back) | Changes requested on a PR ghwatch only reviews; its author makes them |
 | `workspace_diverged` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | The task worktree cannot follow the PR head without losing something; ask on the PR |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting |  |
 | `waiting_for_human_test` | `waiting_for_human_test`; resumes `checking_test_result`; start waiting |  |
 | `test_build` | `waiting_for_test_build`; wait for an event | A person must run a test build the reviewer started; the request is posted once it is built |
-| `comment` | unchanged; retry after `retry_after` | Non-blocking; the same head is not reviewed again until something changes |
-| `retry` | unchanged; retry after `retry_after` |  |
-| `already_reviewed` | unchanged; retry after `retry_after` | Nothing changed since the last review of this head |
-| `pr_changed` | unchanged; retry after `retry_after` | The PR changed during the review |
-| `failed` | unchanged; retry after `retry_after` |  |
+| `comment` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Non-blocking; the same head is not reviewed again until something changes |
+| `retry` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
+| `already_reviewed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Nothing changed since the last review of this head |
+| `pr_changed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR changed during the review |
+| `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 
 **test_build**
 
@@ -258,12 +258,12 @@ the first one with a rule for the task's group is applied.
 | `passed` | `ready_to_merge`; run now | Everything asked was confirmed, or a maintainer accepted it |
 | `problem` | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: the latest review; count a rework round; run now | The answer reports that the problem remains |
 | `changes_requested` | `changes_requested`; rework: the latest review; run now | A maintainer asked for code changes instead of answering the check; the worker makes them, and the check is asked again after the next review. Not counted as a rework round |
-| `author_changes` | `waiting_for_review`; retry after `retry_after` | The problem remains on a PR ghwatch only reviews; its author fixes it |
+| `author_changes` | `waiting_for_review`; retry after `retry_after` (when every model is out of quota, once the first comes back) | The problem remains on a PR ghwatch only reviews; its author fixes it |
 | `incomplete` | `waiting_for_human_test`; resumes `checking_test_result`; start waiting | Part of the request is unanswered; ask for that part only |
 | `delegated` | `waiting_for_review`; forget the last review; run now | The person asked ghwatch to do the check itself; the reviewer does it, with their reply |
 | `pr_changed` | `waiting_for_review`; run now | The head is not the one the person tested; ghwatch checks this before the judge runs |
-| `retry` | unchanged; retry after `retry_after` |  |
-| `failed` | unchanged; retry after `retry_after` |  |
+| `retry` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
+| `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 
 **merge**
 
@@ -271,8 +271,8 @@ the first one with a rule for the task's group is applied.
 | --- | --- | --- |
 | `pr_changed` | `waiting_for_review`; run now | The PR changed after the review |
 | `pending` | unchanged; retry after `checks_poll_interval` | Checks still running, or GitHub has not computed mergeability |
-| `manual` | unchanged; retry after `retry_after` | `auto_merge` is off; wait for a person to merge |
-| `no_merge` | unchanged; retry after `retry_after` | The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it |
+| `manual` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | `auto_merge` is off; wait for a person to merge |
+| `no_merge` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it |
 | `refused` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | GitHub refused the merge; ask on the PR with the reason |
 | `checks_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | Checks failed again after ghwatch reran them once for this head; ask on the PR |
 | `merged` | `finalizing` (no issue: `done`); remove the review workspace; run now |  |
@@ -281,14 +281,14 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
-| `not_merged` | `waiting_for_review` (no PR: `continuing`); retry after `retry_after` | The PR is not merged after all |
+| `not_merged` | `waiting_for_review` (no PR: `continuing`); retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is not merged after all |
 | `no_issue` | `done`; remove worktrees | A task without an issue has nothing to finish |
 | `done` | `done`; remove worktrees |  |
 | `not_resolved` | `done`; remove worktrees | The merge did not resolve the issue; triage judges it again and new work starts with a new PR |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes `finalizing`; start waiting |  |
 | `waiting_for_human_test` | `waiting_for_human_test`; resumes `finalizing`; start waiting |  |
-| `retry` | unchanged; retry after `retry_after` |  |
-| `failed` | unchanged; retry after `retry_after` |  |
+| `retry` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
+| `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
 
 ### Reactions
 
@@ -298,7 +298,7 @@ the first one with a rule for the task's group is applied.
 | Issue closed by someone (tasks ghwatch started) | `done`; clear the wait; remove worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; remove worktrees | `done`; clear the wait; remove worktrees |
 | Someone else took the issue or PR (assigned to them, or labelled `ghwatch:hands-off`) | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees |
 | PR closed unmerged | — | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | — | — |
-| PR not found | — | — | `continuing` (no issue: unchanged); retry after `retry_after` | `continuing` (no issue: unchanged); retry after `retry_after` | `continuing` (no issue: unchanged); retry after `retry_after` | `continuing` (no issue: unchanged); retry after `retry_after` | `continuing` (no issue: unchanged); clear the wait; retry after `retry_after` | — | `continuing` (no issue: unchanged); retry after `retry_after` |
+| PR not found | — | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); clear the wait; retry after `retry_after` (when every model is out of quota, once the first comes back) | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) |
 | PR found | — | `waiting_for_review` (draft: unchanged); record the PR; run now | — | — | — | — | unchanged; record the PR | — | — |
 | Conflict with the base | — | unchanged; run now; only when newly observed | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | — | — | — |
 | Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); clear the wait; rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | — | — |
