@@ -122,12 +122,21 @@ module Ghwatch
 
     private
 
+    # The longest a model is left before it is tried again, whatever its CLI
+    # said: a misread message costs no more than this, and a try while still
+    # out fails at once.
+    QUOTA_PROBE = 3600
+
     # Not run again until the time its CLI said, or retry_after when it did
-    # not say.
+    # not say; an hour at most.
     def out_of_quota(target, diagnostics)
-      back = QuotaReset.parse(diagnostics, now: Time.at(@clock.call)) || @clock.call + @config.retry_after
-      @limits.limit(target.runner, target.model, back)
-      @log.warn("[#{target.runner}:#{target.model}] out of quota until #{Time.at(back)}")
+      now = @clock.call
+      said, line = QuotaReset.said(diagnostics, now: Time.at(now))
+      line ||= QuotaReset.lines(diagnostics).first
+      back = [said || now + @config.retry_after, now + QUOTA_PROBE].min
+      @limits.limit(target.runner, target.model, back, said: line)
+      @log.warn("[#{target.runner}:#{target.model}] out of quota until #{Time.at(back)}" \
+        "#{" (back at #{Time.at(said)})" if said && said > back}: #{line || "no limit message"}")
       back
     end
 

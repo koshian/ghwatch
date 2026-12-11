@@ -13,17 +13,28 @@ module Ghwatch
     IN = /try again in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i
     UNITS = {"d" => 86_400, "h" => 3600, "m" => 60, "s" => 1}.freeze
 
+    LINE = /limit|quota|tokens left/i
+    # A warning that the limit is near, not that it was reached.
+    WARNING = /\d\s*%|approach|nearing|almost|close to|running low/i
+
     module_function
 
-    # Only lines about the limit are read: the output around them is the
-    # agent's, and may say anything. The last one is the latest word.
-    def parse(text, now: Time.now)
-      text.to_s.lines.grep(/limit|quota|tokens left/i).reverse_each do |line|
+    # The lines that say a limit was reached, last first: the output around
+    # them is the agent's, and may say anything.
+    def lines(text)
+      text.to_s.lines.map(&:strip).grep(LINE).grep_v(WARNING).reverse
+    end
+
+    # When it is back and the line that said so, or nil.
+    def said(text, now: Time.now)
+      lines(text).each do |line|
         at = epoch(line) || after(line, now) || clock(line, now)
-        return at if at && at > now.to_i
+        return [at, line] if at && at > now.to_i
       end
       nil
     end
+
+    def parse(text, now: Time.now) = said(text, now: now)&.first
 
     def epoch(text)
       text[/limit reached\|(\d{10})\b/, 1]&.to_i

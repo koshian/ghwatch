@@ -20,9 +20,15 @@ module Ghwatch
       (at > @clock.call) ? at : nil
     end
 
-    def limit(runner, model, until_at)
+    # said: the line of the CLI's output it was read from, kept to see later
+    # why the model was left.
+    def limit(runner, model, until_at, said: nil)
       write(key(runner, model), until_at.to_i)
+      write("#{key(runner, model)}:said", said.to_s[0, 500]) if said
     end
+
+    # The line the last limit was read from.
+    def said(runner, model) = read("#{key(runner, model)}:said")
 
     private
 

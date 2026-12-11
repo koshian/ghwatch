@@ -64,11 +64,18 @@ module Ghwatch
         return nil if result.success? && valid_result?(result.stdout)
 
         text = result.text.downcase
-        return "quota" if QUOTA_PATTERNS.any? { |pattern| text.include?(pattern) } || text.match?(/hit your [\w -]*limit/)
+        return "quota" if out_of_quota?(text)
         return "capacity" if capacity_patterns.any? { |pattern| text.include?(pattern.downcase) }
         return nil if result.success?
 
         "command"
+      end
+
+      # A warning that the limit is near is not being out of it.
+      def out_of_quota?(text)
+        QuotaReset.lines(text).any? do |line|
+          QUOTA_PATTERNS.any? { |pattern| line.include?(pattern) } || line.match?(/hit your [\w -]*limit/)
+        end
       end
 
       def valid_result?(output)
