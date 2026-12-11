@@ -270,11 +270,11 @@ the first one with a rule for the task's group is applied.
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
 | `pr_changed` | `waiting_for_review`; run now | The PR changed after the review |
-| `pending` | unchanged; retry after `checks_poll_interval` | Checks still running, or GitHub has not computed mergeability |
-| `manual` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | `auto_merge` is off; wait for a person to merge |
+| `pending` | unchanged; retry after `checks_poll_interval` | Checks still running, the final checks (`final_checks_workflow`) started or running, jobs no runner took run again, or GitHub has not computed mergeability |
+| `manual` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | `auto_merge` is off, or the final checks cannot be started on a fork's branch; wait for a person |
 | `no_merge` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it |
 | `refused` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | GitHub refused the merge; ask on the PR with the reason |
-| `checks_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | Checks failed again after ghwatch reran them once for this head; ask on the PR |
+| `checks_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | Checks failed again after ghwatch reran them once for this head, or no runner took a job in 5 tries; ask on the PR |
 | `merged` | `finalizing` (no issue: `done`); remove the review workspace; run now |  |
 
 **finalizer**

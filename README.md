@@ -759,6 +759,17 @@ are green and GitHub reports the PR mergeable. It looks at them again every
 `checks_poll_interval` (default `10m`); set it to about how often your CI may finish. A code/review-discussion change invalidates the
 previous review and sends the PR back through review.
 
+A job GitHub cancelled because no runner took it (no steps ran; hosted macOS runners at busy
+hours) is not a failure of the PR: ghwatch runs it again, waiting 15 minutes, then 30, 60 and
+120, and asks on the PR only after 5 tries.
+
+Checks too slow or scarce to run on every push can be left to the end. Have the PR's own runs
+check one platform, give the full workflow a `workflow_dispatch` trigger, and set
+`github.final_checks_workflow = "ci.yml"`: once a PR is approved and its own checks pass,
+ghwatch starts that workflow on its head and merges only when those checks pass too. A failure
+there goes back to the worker as any failed check does. A new head gets its own run. On a fork's
+branch, where it cannot be started, ghwatch says so on the PR and leaves the merge to a person.
+
 ## Default project configuration
 
 Run `ghwatch init` to get the exact current defaults. The main knobs are:
@@ -784,6 +795,7 @@ close_issue_after_merge = true
 screenshot_branch_prefix = "ghwatch-assets/"
 require_green_checks = true
 checks_poll_interval = "10m"
+# final_checks_workflow = "ci.yml"
 file_found_issues = true
 
 [triage]

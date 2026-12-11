@@ -423,12 +423,52 @@ module Ghwatch
 
     FAILED_CONCLUSIONS = %w[FAILURE TIMED_OUT CANCELLED ACTION_REQUIRED STARTUP_FAILURE ERROR].freeze
 
-    # Names of the PR's checks that finished unsuccessfully.
+    # Names of the PR's checks that finished unsuccessfully. A job GitHub
+    # cancelled before any runner took it (stalled_checks) is not among them:
+    # nothing in the PR failed.
     def failed_checks(pr)
       Array(pr["statusCheckRollup"]).filter_map do |check|
         conclusion = (check["conclusion"] || check["state"]).to_s.upcase
-        check["name"] || check["context"] if FAILED_CONCLUSIONS.include?(conclusion)
+        next unless FAILED_CONCLUSIONS.include?(conclusion)
+        next if conclusion == "CANCELLED" && never_ran?(check)
+
+        check["name"] || check["context"]
       end
+    end
+
+    # Names of the PR's Actions jobs that were cancelled without a runner
+    # ever taking them: GitHub gives up on a job it cannot find a runner for
+    # (macOS ones at busy hours) after about 15 minutes.
+    def stalled_checks(pr)
+      Array(pr["statusCheckRollup"]).filter_map do |check|
+        check["name"] if check["conclusion"].to_s.upcase == "CANCELLED" && never_ran?(check)
+      end
+    end
+
+    # Reruns the jobs of each workflow run with a stalled check.
+    def rerun_stalled_checks(pr)
+      runs = Array(pr["statusCheckRollup"]).filter_map do |check|
+        check["detailsUrl"].to_s[%r{/actions/runs/(\d+)}, 1] if check["conclusion"].to_s.upcase == "CANCELLED" && never_ran?(check)
+      end
+      runs.uniq.each { |run| gh("run", "rerun", run, "--failed") }
+    end
+
+    # Starts a workflow (by its file name, which must have a
+    # workflow_dispatch trigger) on a branch of this repository.
+    def dispatch_workflow(workflow, ref:)
+      gh("workflow", "run", workflow, "--ref", ref)
+    end
+
+    # The runs of a workflow started by workflow_dispatch on a commit.
+    def dispatched_runs(workflow, head_sha:)
+      gh_api("repos/#{repo_name}/actions/workflows/#{workflow}/runs?event=workflow_dispatch&head_sha=#{head_sha}&per_page=20")
+        .fetch("workflow_runs", []).map { |run| run.slice("id", "status", "conclusion", "created_at") }
+    end
+
+    # Whether the PR's head is a branch of this repository, where a workflow
+    # can be started.
+    def own_branch?(pr)
+      pr.dig("headRepository", "nameWithOwner").then { |name| name.nil? || name == repo_name }
     end
 
     # Reruns the failed jobs of each workflow run with a failed check.
@@ -460,6 +500,20 @@ module Ghwatch
     end
 
     private
+
+    # An Actions job that ended before any runner took it: no steps, no
+    # runner. Asked once per job; a finished job does not change.
+    def never_ran?(check)
+      job = check["detailsUrl"].to_s[%r{/actions/runs/\d+/job/(\d+)}, 1] or return false
+      @never_ran ||= {}
+      return @never_ran[job] if @never_ran.key?(job)
+
+      data = gh_api("repos/#{repo_name}/actions/jobs/#{job}")
+      @never_ran[job] = Array(data["steps"]).empty? && data["runner_name"].to_s.empty?
+    rescue => e
+      warn "could not read job #{job}: #{e.message}" if $VERBOSE
+      false
+    end
 
     def gh(*args)
       result = @command.run("gh", *args, chdir: @project.root, timeout: 300)

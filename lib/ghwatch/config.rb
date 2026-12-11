@@ -191,6 +191,12 @@ module Ghwatch
     end
 
     # How long an approved PR waits before its checks are looked at again.
+    # A workflow (file name) ghwatch starts on an approved PR's head before
+    # merging, for the checks the PR's own runs leave out (other platforms).
+    def final_checks_workflow
+      github["final_checks_workflow"]
+    end
+
     def checks_poll_interval
       Duration.seconds(github.fetch("checks_poll_interval", "10m"))
     end

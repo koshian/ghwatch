@@ -28,6 +28,20 @@ class MergeChecksTest < Minitest::Test
 
     def rerun_failed_checks(pr) = @reruns << pr["headRefOid"]
 
+    def rerun_stalled_checks(pr) = @reruns << "stalled #{pr["headRefOid"]}"
+
+    attr_accessor :runs, :own
+
+    def dispatches = @dispatches ||= []
+
+    def dispatch_workflow(workflow, ref:) = dispatches << [workflow, ref]
+
+    def dispatched_runs(workflow, head_sha:) = (@runs || {}).fetch(head_sha, [])
+
+    def own_branch?(pr) = @own != false
+
+    def mergeable?(pr) = false
+
     def merge_pull_request(number, method:) = raise("must not merge")
 
     def post_pr_comment(number, body, kind:, model_signature: nil) = @comments << [number, kind]
@@ -35,6 +49,11 @@ class MergeChecksTest < Minitest::Test
     def labels = @labels ||= []
 
     def add_issue_label(number, label, **) = labels << [number, label]
+
+    private
+
+    # macOS jobs here were never taken by a runner.
+    def never_ran?(check) = check["name"] == "macOS"
   end
 
   class HumanChannel
@@ -116,6 +135,95 @@ class MergeChecksTest < Minitest::Test
     @reviewer.attempt_merge(@task)
     assert_equal %w[h1 h2], @github.reruns
     assert_empty @human.asked
+  end
+
+  def macos(conclusion, status: "COMPLETED")
+    {"name" => "macOS", "status" => status, "conclusion" => conclusion, "detailsUrl" => "https://github.com/o/r/actions/runs/40/job/12"}
+  end
+
+  def test_jobs_no_runner_took_are_run_again_with_longer_waits_and_not_reworked
+    @github.pr["statusCheckRollup"] = checks("SUCCESS") + [macos("CANCELLED")]
+    assert_empty @github.failed_checks(@github.pr), "nothing in the PR failed"
+    assert_equal ["macOS"], @github.stalled_checks(@github.pr)
+
+    @reviewer.attempt_merge(@task)
+    assert_equal ["stalled h1"], @github.reruns, "the first is run again at once"
+    @reviewer.attempt_merge(@task)
+    assert_equal ["stalled h1"], @github.reruns, "then after 15 minutes"
+    @task.metadata["stalled_reruns"]["at"] -= 900
+    @reviewer.attempt_merge(@task)
+    assert_equal 2, @github.reruns.size
+    @task.metadata["stalled_reruns"]["at"] -= 1800
+    @reviewer.attempt_merge(@task)
+    assert_equal 3, @github.reruns.size
+    assert_equal "ready_to_merge", @task.state
+    assert_empty @human.asked
+
+    @task.metadata["stalled_reruns"] = {"head" => "h1", "count" => 5, "at" => 0}
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_human_input", @task.state
+    assert_includes @human.asked.first, "found no runner for macOS"
+  end
+
+  def test_the_final_checks_start_once_on_the_approved_head_and_are_waited_for
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.pr["headRefName"] = "ghwatch/issue-4"
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @reviewer.attempt_merge(@task)
+    assert_equal [["ci.yml", "ghwatch/issue-4"]], @github.dispatches
+    assert_equal "ready_to_merge", @task.state
+
+    @reviewer.attempt_merge(@task)
+    assert_equal 1, @github.dispatches.size, "not started again while GitHub has not listed the run"
+
+    @github.runs = {"h1" => [{"status" => "in_progress"}]}
+    @reviewer.attempt_merge(@task)
+    assert_equal 1, @github.dispatches.size
+    assert_equal "ready_to_merge", @task.state
+
+    @github.runs = {"h1" => [{"status" => "completed", "conclusion" => "success"}]}
+    assert_nil @reviewer.send(:final_checks, @task, @github.pr), "done: the head's checks decide"
+
+    @github.pr["headRefOid"] = "h2"
+    @reviewer.send(:final_checks, @task, @github.pr)
+    assert_equal 2, @github.dispatches.size, "a new head gets its own"
+  end
+
+  def test_final_checks_are_not_started_while_the_prs_own_checks_fail_or_run
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @github.pr["statusCheckRollup"].first["status"] = "IN_PROGRESS"
+    @reviewer.attempt_merge(@task)
+    assert_empty @github.dispatches
+  end
+
+  def test_final_checks_cannot_start_on_a_fork_and_say_so_once
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.own = false
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    2.times { @reviewer.attempt_merge(@task) }
+    assert_empty @github.dispatches
+    assert_equal [[5, "final-checks"]], @github.comments
+  end
+
+  def test_github_tells_a_job_no_runner_took_by_its_missing_steps_and_runner
+    command = Object.new
+    calls = []
+    command.define_singleton_method(:run) do |*args, **options|
+      calls << args
+      stdout = case args
+      in [_, "repo", "view", *] then '{"nameWithOwner":"o/r"}'
+      in [_, "api", "repos/o/r/actions/jobs/12"] then '{"steps":[],"runner_name":null}'
+      in [_, "api", "repos/o/r/actions/jobs/13"] then '{"steps":[{"name":"Build"}],"runner_name":"GitHub Actions 7"}'
+      end
+      Ghwatch::Command::Result.new(argv: args, stdout: stdout, stderr: "", exit_code: 0, timed_out: false)
+    end
+    github = Ghwatch::Github.new(project: OpenStruct.new(root: "."), command: command)
+    ran = macos("CANCELLED").merge("name" => "Windows", "detailsUrl" => "https://github.com/o/r/actions/runs/40/job/13")
+    pr = {"statusCheckRollup" => [macos("CANCELLED"), ran]}
+    assert_equal ["macOS"], github.stalled_checks(pr)
+    assert_equal ["Windows"], github.failed_checks(pr), "a job cancelled while running is a failure"
+    assert_equal 1, calls.count { |args| args.last == "repos/o/r/actions/jobs/12" }, "each job is asked once"
   end
 
   def test_github_reruns_the_failed_jobs_of_each_failed_run_once

@@ -119,8 +119,16 @@ module Ghwatch
         return "manual" unless @config.auto_merge?
 
         checks_ready = !@config.reviewer_requires_green_checks? || @github.checks_green?(pull_request)
-        return rerun_failed_checks(task, pull_request) if !checks_ready && checks_failed?(pull_request)
-        return "pending" unless checks_ready && @github.mergeable?(pull_request)
+        unless checks_ready
+          return "pending" if @github.checks_pending?(pull_request)
+          return rerun_failed_checks(task, pull_request) unless @github.failed_checks(pull_request).empty?
+          return rerun_stalled_checks(task, pull_request) unless @github.stalled_checks(pull_request).empty?
+
+          return "pending"
+        end
+        final = final_checks(task, pull_request)
+        return final if final
+        return "pending" unless @github.mergeable?(pull_request)
 
         begin
           @github.merge_pull_request(task.pr_number, method: @config.merge_method)
@@ -147,8 +155,68 @@ module Ghwatch
         "no_merge"
       end
 
-      def checks_failed?(pull_request)
-        !@github.checks_pending?(pull_request) && !@github.failed_checks(pull_request).empty?
+      # Jobs GitHub cancelled because no runner took them failed nothing in
+      # the PR: they are run again, waiting longer each time (15 minutes,
+      # doubled), and a person is asked only after STALLED_RERUNS tries.
+      STALLED_RERUNS = 5
+      STALLED_WAIT = 900
+
+      def rerun_stalled_checks(task, pull_request)
+        head = pull_request["headRefOid"]
+        stalled = @github.stalled_checks(pull_request).sort
+        record = task.metadata["stalled_reruns"]
+        record = {"head" => head, "count" => 0, "at" => 0} unless record && record["head"] == head
+        now = Time.now.to_i
+        if record["count"] < STALLED_RERUNS
+          wait = (record["count"].zero? ? 0 : STALLED_WAIT * 2**(record["count"] - 1))
+          return "pending" if now < record["at"] + wait
+
+          @github.rerun_stalled_checks(pull_request)
+          task.metadata["stalled_reruns"] = record.merge("count" => record["count"] + 1, "at" => now)
+          @log.info("[#{task.id}] no runner took #{stalled.join(", ")} of PR ##{task.pr_number}; ran them again " \
+            "(#{record["count"] + 1}/#{STALLED_RERUNS})")
+          return "pending"
+        end
+
+        body = <<~TEXT
+          This PR was approved, but GitHub found no runner for #{stalled.join(", ")} on #{head}, #{STALLED_RERUNS} times over several hours, and cancelled the jobs before they started.
+
+          Please rerun them when runners are available, or merge by hand, and reply here; the PR will be reviewed again.
+        TEXT
+        outcome = Struct.new(:signature).new("ghwatch")
+        wait_for_human(task, body, outcome, kind: "human-question", target: :pull_request)
+        "checks_failed"
+      end
+
+      # The checks only the final workflow runs (other platforms): started
+      # once on the approved head, after the PR's own checks passed. Its jobs
+      # join the head's checks, and are judged with them. nil once it is done.
+      FINAL_CHECKS_START = 600
+
+      def final_checks(task, pull_request)
+        workflow = @config.final_checks_workflow or return nil
+        head = pull_request["headRefOid"]
+        unless @github.own_branch?(pull_request)
+          return "manual" if task.metadata["final_checks_noted"] == head
+
+          body = <<~TEXT
+            This PR was approved, but its head is on another repository, where ghwatch cannot start `#{workflow}` for the final checks. Run them some other way, or merge by hand.
+          TEXT
+          @github.post_pr_comment(task.pr_number, body, kind: "final-checks", model_signature: "ghwatch")
+          task.metadata["final_checks_noted"] = head
+          return "manual"
+        end
+
+        runs = @github.dispatched_runs(workflow, head_sha: head)
+        return (runs.all? { |run| run["status"] == "completed" }) ? nil : "pending" unless runs.empty?
+
+        started = task.metadata["final_checks"]
+        return "pending" if started && started["head"] == head && Time.now.to_i < started["at"] + FINAL_CHECKS_START
+
+        @github.dispatch_workflow(workflow, ref: pull_request.fetch("headRefName"))
+        task.metadata["final_checks"] = {"head" => head, "at" => Time.now.to_i}
+        @log.info("[#{task.id}] started #{workflow} on #{head} of PR ##{task.pr_number} for the final checks")
+        "pending"
       end
 
       # The PR was approved with its checks failing: the worker found nothing

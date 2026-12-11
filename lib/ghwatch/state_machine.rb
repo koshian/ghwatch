@@ -207,11 +207,13 @@ module Ghwatch
       ["test_judge", "delegated"] => "The person asked ghwatch to do the check itself; the reviewer does it, with their reply",
       ["test_judge", "pr_changed"] => "The head is not the one the person tested; ghwatch checks this before the judge runs",
       ["merge", "pr_changed"] => "The PR changed after the review",
-      ["merge", "pending"] => "Checks still running, or GitHub has not computed mergeability",
-      ["merge", "manual"] => "`auto_merge` is off; wait for a person to merge",
+      ["merge", "pending"] => "Checks still running, the final checks (`final_checks_workflow`) started or running, " \
+        "jobs no runner took run again, or GitHub has not computed mergeability",
+      ["merge", "manual"] => "`auto_merge` is off, or the final checks cannot be started on a fork's branch; wait for a person",
       ["merge", "no_merge"] => "The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it",
       ["merge", "refused"] => "GitHub refused the merge; ask on the PR with the reason",
-      ["merge", "checks_failed"] => "Checks failed again after ghwatch reran them once for this head; ask on the PR",
+      ["merge", "checks_failed"] => "Checks failed again after ghwatch reran them once for this head, or no runner took " \
+        "a job in 5 tries; ask on the PR",
       ["finalizer", "not_merged"] => "The PR is not merged after all",
       ["finalizer", "not_resolved"] => "The merge did not resolve the issue; triage judges it again and new work starts with a new PR",
       ["finalizer", "no_issue"] => "A task without an issue has nothing to finish"
