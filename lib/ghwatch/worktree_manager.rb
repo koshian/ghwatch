@@ -41,6 +41,7 @@ module Ghwatch
 
       if path.exist?
         @log.warn("removing orphaned ghwatch worktree directory #{path}")
+        unmount_inside(path)
         FileUtils.rm_rf(path)
       end
 
@@ -192,6 +193,7 @@ module Ghwatch
       command = @config.human_wait_cleanup
       path = task.worktree && Pathname(task.worktree)
       if command && path && inside_worktree_root?(path) && registered_worktree?(path)
+        unmount_inside(path)
         result = @command.run("sh", "-c", command, chdir: path, timeout: 600)
         if result.success?
           @log.info("[#{task.id}] released build outputs in #{path} while waiting for a person")
@@ -432,6 +434,7 @@ module Ghwatch
     # Some tools write read-only files (Go's module cache), which make both
     # git worktree remove and rm_rf stop halfway; make them writable first.
     def remove_worktree(path)
+      unmount_inside(path)
       return if git_result("worktree", "remove", "--force", path.to_s).success?
 
       make_writable(path)
@@ -454,8 +457,33 @@ module Ghwatch
       end
 
       @log.warn("removing leftover of an unregistered ghwatch worktree #{path}")
+      unmount_inside(path)
       make_writable(path)
       FileUtils.rm_rf(path)
+    end
+
+    MOUNTS = "/proc/mounts"
+
+    # File systems mounted inside a worktree, deepest first. A GUI test
+    # session leaves gvfs's FUSE mount in its runtime directory, and once its
+    # daemon is gone every lstat there fails with ENOTCONN; a live mount must
+    # never be crossed by rm_rf. They are detached first; when one cannot be,
+    # nothing is removed.
+    def unmount_inside(path, mounts: MOUNTS)
+      prefix = "#{File.expand_path(path.to_s)}/"
+      inside = File.readlines(mounts).filter_map do |line|
+        point = line.split(" ")[1].to_s.gsub(/\\([0-7]{3})/) { $1.to_i(8).chr }
+        point if point.start_with?(prefix)
+      end
+      inside.sort_by { |point| -point.length }.each do |point|
+        detached = @command.run("fusermount", "-uz", point, timeout: 30).success? ||
+          @command.run("umount", "-l", point, timeout: 30).success?
+        raise "could not unmount #{point}, mounted inside #{path}" unless detached
+
+        @log.warn("unmounted #{point}, left mounted inside #{path}")
+      end
+    rescue Errno::ENOENT
+      nil
     end
 
     def make_writable(path)
