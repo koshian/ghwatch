@@ -213,10 +213,45 @@ module Ghwatch
         started = task.metadata["final_checks"]
         return "pending" if started && started["head"] == head && Time.now.to_i < started["at"] + FINAL_CHECKS_START
 
-        @github.dispatch_workflow(workflow, ref: pull_request.fetch("headRefName"))
+        begin
+          @github.dispatch_workflow(workflow, ref: pull_request.fetch("headRefName"))
+        rescue => e
+          raise unless e.message.include?("workflow_dispatch")
+
+          return update_for_final_checks(task, pull_request, workflow)
+        end
         task.metadata["final_checks"] = {"head" => head, "at" => Time.now.to_i}
         @log.info("[#{task.id}] started #{workflow} on #{head} of PR ##{task.pr_number} for the final checks")
         "pending"
+      end
+
+      # A branch made before the workflow could be started has it without the
+      # workflow_dispatch trigger: the base is merged in, and the new head is
+      # reviewed. Asked once per head; a person is asked when the update is
+      # refused, or the head has not moved 10 minutes later.
+      def update_for_final_checks(task, pull_request, workflow)
+        head = pull_request["headRefOid"]
+        asked = task.metadata["final_checks_update"]
+        return "pending" if asked && asked["head"] == head && Time.now.to_i < asked["at"] + FINAL_CHECKS_START
+
+        unless asked && asked["head"] == head
+          task.metadata["final_checks_update"] = {"head" => head, "at" => Time.now.to_i}
+          begin
+            @github.update_pull_request_branch(task.pr_number, expected_head: head)
+            @log.info("[#{task.id}] #{workflow} on PR ##{task.pr_number} cannot be started yet; merging its base in")
+            return "pending"
+          rescue => e
+            @log.warn("[#{task.id}] could not update PR ##{task.pr_number} for the final checks: #{e.message}")
+          end
+        end
+        body = <<~TEXT
+          This PR was approved, but `#{workflow}` on its branch has no `workflow_dispatch` trigger, so ghwatch cannot start the final checks, and updating the branch from its base did not help.
+
+          Please update the branch (or run the checks some other way) and reply here; the PR will be reviewed again.
+        TEXT
+        outcome = Struct.new(:signature).new("ghwatch")
+        wait_for_human(task, body, outcome, kind: "human-question", target: :pull_request)
+        "checks_failed"
       end
 
       # The PR was approved with its checks failing: the worker found nothing

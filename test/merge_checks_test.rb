@@ -34,7 +34,17 @@ class MergeChecksTest < Minitest::Test
 
     def dispatches = @dispatches ||= []
 
-    def dispatch_workflow(workflow, ref:) = dispatches << [workflow, ref]
+    attr_accessor :no_dispatch
+
+    def dispatch_workflow(workflow, ref:)
+      raise "HTTP 422: Workflow does not have 'workflow_dispatch' trigger" if no_dispatch
+
+      dispatches << [workflow, ref]
+    end
+
+    def updates = @updates ||= []
+
+    def update_pull_request_branch(number, expected_head:) = updates << expected_head
 
     def dispatched_runs(workflow, head_sha:) = (@runs || {}).fetch(head_sha, [])
 
@@ -187,6 +197,24 @@ class MergeChecksTest < Minitest::Test
     @github.pr["headRefOid"] = "h2"
     @reviewer.send(:final_checks, @task, @github.pr)
     assert_equal 2, @github.dispatches.size, "a new head gets its own"
+  end
+
+  def test_a_branch_without_the_trigger_is_updated_from_its_base_once_then_a_person_is_asked
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.no_dispatch = true
+    @github.pr["headRefName"] = "ghwatch/issue-4"
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @reviewer.attempt_merge(@task)
+    assert_equal ["h1"], @github.updates
+    assert_equal "ready_to_merge", @task.state
+
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state, "GitHub is given time to update it"
+    @task.metadata["final_checks_update"]["at"] -= 600
+    @reviewer.attempt_merge(@task)
+    assert_equal ["h1"], @github.updates, "not updated twice for one head"
+    assert_equal "waiting_for_human_input", @task.state
+    assert_includes @human.asked.first, "no `workflow_dispatch` trigger"
   end
 
   def test_final_checks_are_not_started_while_the_prs_own_checks_fail_or_run
