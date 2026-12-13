@@ -34,6 +34,15 @@ module Ghwatch
     def reconcile_all
       @reconciled_at = Time.now
       active_tasks.each { |task| reconcile(task) }
+      remove_leftover_worktrees
+    end
+
+    # Worktree directories Git forgot when a removal stopped halfway.
+    def remove_leftover_worktrees
+      tasks = active_tasks
+      @worktrees&.remove_leftovers(tasks.flat_map { |task| [task.worktree, task.metadata["review_worktree"]] }.compact.map { File.expand_path(_1) })
+    rescue => e
+      @log.warn("could not look for leftover worktrees: #{e.message}")
     end
 
     def audit_review_workspaces(trigger:)
@@ -167,6 +176,7 @@ module Ghwatch
         @log.warn("[#{task.id}] #{previous_state} action scheduled nothing; retrying later")
         task.schedule_retry(after: @config.retry_after)
       end
+      release_idle_build(task)
       observe_own_work(task)
     end
 
@@ -185,6 +195,7 @@ module Ghwatch
       mark_review_only(task, snapshot.pull_request)
       @machine.react(task, @observer.events(task, snapshot))
       release_for_human_wait(task) if task.waiting_for_human?
+      release_idle_build(task)
       # A review wait with nothing scheduled would never be looked at again;
       # the reviewer itself skips a head it has already reviewed.
       if %w[waiting_for_review checking_test_result].include?(task.state) && task.retry_at.nil?
@@ -225,6 +236,27 @@ module Ghwatch
       @worktrees&.release_for_human_wait(task)
     rescue => e
       @log.warn("[#{task.id}] could not release workspaces during human wait: #{e.message}")
+    end
+
+    # Once a PR is approved nothing builds in its task worktree again: the
+    # merge waits on GitHub's checks and the finalizer only reads. A build
+    # there takes tens of gigabytes, so it goes then, once; a change that is
+    # requested later builds again.
+    BUILDLESS_STATES = %w[ready_to_merge finalizing].freeze
+
+    def release_idle_build(task)
+      unless BUILDLESS_STATES.include?(task.state)
+        task.metadata.delete("build_released")
+        return
+      end
+      return if task.metadata["build_released"] || @worktrees.nil?
+
+      @worktrees.cleanup_review(task)
+      @worktrees.release_build_outputs(task, why: "now that nothing builds there")
+      task.metadata["build_released"] = true
+      @state.save_task(task)
+    rescue => e
+      @log.warn("[#{task.id}] could not release its build outputs: #{e.message}")
     end
 
     def action_due?(task)

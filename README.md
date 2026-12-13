@@ -242,7 +242,15 @@ ghwatch frees disk space: it removes the review workspace and runs
 `git clean -fdX`, deletes only Git-ignored files such as build outputs; commits, tracked
 changes and other untracked files remain. Set it to `""` to keep everything, for example
 when people test a build from the task worktree, or to another shell command such as
-`cargo clean`. Existing waits are released on the next reconciliation. Agents are told
+`cargo clean`. Existing waits are released on the next reconciliation.
+
+The same command runs, once, when a PR is approved (`ready_to_merge`, then `finalizing`):
+from then on nothing builds in the task worktree, since the merge waits on GitHub's checks
+and the finalizer only reads, and a build can take tens of gigabytes. The review workspace
+goes too. If changes are requested later, the worker builds again. Each look at GitHub
+also removes `issue-N` and `review-pr-N` directories that Git no longer knows and no
+active task uses, left when a removal stopped halfway, under the same `.git` file check
+as above. Agents are told
 that human test instructions must not depend on files in these workspaces.
 
 ## Roles and models

@@ -190,18 +190,46 @@ module Ghwatch
       cleanup_review(task)
       return if task.metadata["human_wait_cleanup_marker"] == task.human_marker
 
+      release_build_outputs(task, why: "while waiting for a person")
+      task.metadata["human_wait_cleanup_marker"] = task.human_marker
+    end
+
+    # Runs project.human_wait_cleanup in the task worktree; whether it did.
+    def release_build_outputs(task, why:)
       command = @config.human_wait_cleanup
       path = task.worktree && Pathname(task.worktree)
-      if command && path && inside_worktree_root?(path) && registered_worktree?(path)
-        unmount_inside(path)
-        result = @command.run("sh", "-c", command, chdir: path, timeout: 600)
-        if result.success?
-          @log.info("[#{task.id}] released build outputs in #{path} while waiting for a person")
-        else
-          @log.warn("[#{task.id}] human wait cleanup failed in #{path}: #{result.text.strip}")
-        end
+      return false unless command && path && inside_worktree_root?(path) && registered_worktree?(path)
+
+      unmount_inside(path)
+      result = @command.run("sh", "-c", command, chdir: path, timeout: 600)
+      if result.success?
+        @log.info("[#{task.id}] released build outputs in #{path} #{why}")
+      else
+        @log.warn("[#{task.id}] build output cleanup failed in #{path}: #{result.text.strip}")
       end
-      task.metadata["human_wait_cleanup_marker"] = task.human_marker
+      result.success?
+    end
+
+    # Task and review worktree directories (issue-N, review-pr-N) that Git no
+    # longer knows and no active task uses: a removal that stopped halfway.
+    # Each goes only when its .git file names its missing administrative
+    # directory, like any leftover.
+    def remove_leftovers(in_use)
+      root = @project.root.join(@config.worktree_root)
+      return unless root.directory?
+
+      names = /\A(?:issue|review-pr)-\d+\z/
+      candidates = root.children.select { |path| path.basename.to_s.match?(names) && path.directory? }
+      return if candidates.empty?
+
+      registered = git("worktree", "list", "--porcelain").lines.filter_map { |line| line[/\Aworktree (.+)$/, 1] }
+      candidates.each do |path|
+        next if (in_use + registered).include?(path.expand_path.to_s)
+
+        remove_leftover(path)
+      rescue => e
+        @log.warn("could not remove #{path}: #{e.message}")
+      end
     end
 
     # The review runs in the task worktree, reusing what the worker built,
@@ -453,7 +481,7 @@ module Ghwatch
       gitdir = link.file? && link.read[/\Agitdir: (.+)$/, 1]
       unless gitdir && File.basename(gitdir) == path.basename.to_s &&
           File.basename(File.dirname(gitdir)) == "worktrees" && !File.exist?(gitdir)
-        raise "review workspace is no longer registered: #{path}"
+        raise "not a leftover of a ghwatch worktree: #{path}"
       end
 
       @log.warn("removing leftover of an unregistered ghwatch worktree #{path}")
