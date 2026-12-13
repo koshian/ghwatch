@@ -12,6 +12,10 @@ module Ghwatch
     AT = /(?:resets|try again at)\s+(?:(?:on\s+)?(#{MONTHS.join("|")})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?#{CLOCK}(?:\s*\(([^)]+)\))?/i
     IN = /try again in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i
     UNITS = {"d" => 86_400, "h" => 3600, "m" => 60, "s" => 1}.freeze
+    # A CLI still refuses for a moment at the time it said, so a time of day
+    # that passed this recently is that one, a little late, not tomorrow's.
+    JUST_PASSED = 3600
+    LATE = 300
 
     LINE = /limit|quota|tokens left/i
     # A warning that the limit is near, not that it was reached.
@@ -59,6 +63,7 @@ module Ghwatch
       at = Time.new(year, mon, mday, hour, minute.to_i, 0, offset)
       # A time of day without a date is the next one; a date without a year
       # that has passed is next year's.
+      return now.to_i + LATE if !month && at <= now && at > now - JUST_PASSED
       at += 86_400 if !month && at <= now
       at = Time.new(year + 1, mon, mday, hour, minute.to_i, 0, offset) if month && at < now - 86_400
       at.to_i

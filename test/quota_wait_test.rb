@@ -27,6 +27,9 @@ class QuotaWaitTest < Minitest::Test
       "only lines about the limit are read"
     assert_nil Ghwatch::QuotaReset.parse("You've used 90% of your weekly limit · resets 11:20pm (Asia/Tokyo)", now: NOW),
       "a warning that the limit is near is not read"
+    assert_equal (NOW + 300).to_i, Ghwatch::QuotaReset.parse("You've hit your 5-hour limit · resets 9:59am (Asia/Tokyo)", now: NOW),
+      "a time that just passed is that one, a little late, not tomorrow's"
+    assert_equal (NOW + 300).to_i, Ghwatch::QuotaReset.parse("ERROR: You've hit your usage limit. Try again at 10:00 AM.", now: NOW)
   end
 
   def test_a_warning_that_the_limit_is_near_is_not_being_out_of_quota
