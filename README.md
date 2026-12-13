@@ -250,7 +250,14 @@ and the finalizer only reads, and a build can take tens of gigabytes. The review
 goes too. If changes are requested later, the worker builds again. Each look at GitHub
 also removes `issue-N` and `review-pr-N` directories that Git no longer knows and no
 active task uses, left when a removal stopped halfway, under the same `.git` file check
-as above. Agents are told
+as above.
+
+A project's instructions may tell agents to make a worktree of their own, and an agent
+run from the repository root (the triage) then makes one each time. Worktrees that appear
+while such a run goes and are not ghwatch's own (`issue-N`, `review-pr-N`, `pr-N`) are
+removed, with a branch made with them, once no run from the root is still going. One is
+kept, with a warning, when a process works in it, when it has changes, or when its commit
+is on no remote branch, since it may then be a person's or hold work. Agents are told
 that human test instructions must not depend on files in these workspaces.
 
 ## Roles and models

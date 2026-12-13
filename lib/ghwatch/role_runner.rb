@@ -24,7 +24,8 @@ module Ghwatch
     }.freeze
 
     def initialize(config:, command:, prompt_store:, log: Log.new, verbose: false, limits: ModelLimits.new,
-      clock: -> { Time.now.to_i })
+      clock: -> { Time.now.to_i }, worktrees: nil)
+      @worktrees = worktrees
       @limits = limits
       @clock = clock
       @config = config
@@ -34,7 +35,14 @@ module Ghwatch
       @verbose = verbose
     end
 
+    # Worktrees an agent made for itself are removed once it is done.
     def run(role, context:, cwd:, task: nil)
+      return run_models(role, context: context, cwd: cwd, task: task) unless @worktrees
+
+      @worktrees.watch_agent_run(cwd) { run_models(role, context: context, cwd: cwd, task: task) }
+    end
+
+    def run_models(role, context:, cwd:, task: nil)
       role_config = @config.role(role)
       prompt = @prompt_store.compose(role, context: context)
       last_outcome = nil

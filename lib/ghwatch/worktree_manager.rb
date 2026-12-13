@@ -16,7 +16,10 @@ module Ghwatch
 
     class ScreenshotError < StandardError; end
 
-    def initialize(project:, config:, github:, command:, log: Log.new)
+    def initialize(project:, config:, github:, command:, log: Log.new, processes: "/proc")
+      @processes = processes
+      @agent_runs = 0
+      @agent_made = {}
       @project = project
       @config = config
       @github = github
@@ -409,6 +412,31 @@ module Ghwatch
       @log.info("[#{task.id}] prepared PR workspace #{path}")
     end
 
+    # A project's instructions may tell agents to work in a worktree of their
+    # own, and an agent run from the repository root (the triage) makes one
+    # each time. Worktrees that appear during such runs and are not
+    # ghwatch's are removed once none of those runs is still going, so one
+    # still in use by another run stays. One is kept when a process works in
+    # it, when it has changes, or when its commit is on no remote branch:
+    # then it may be a person's, or work that would be lost.
+    def watch_agent_run(cwd)
+      return yield unless Pathname(cwd.to_s).expand_path == @project.root.expand_path
+
+      before = worktree_branches
+      GIT_LOCK.synchronize { @agent_runs += 1 }
+      begin
+        yield
+      ensure
+        made = before && worktree_branches&.reject { |path, _| before.key?(path) || own_worktree?(path) }
+        idle = GIT_LOCK.synchronize do
+          @agent_runs -= 1
+          @agent_made.merge!(made || {})
+          @agent_runs.zero?
+        end
+        remove_agent_worktrees(before || {}) if idle
+      end
+    end
+
     private
 
     def task_worktree(task)
@@ -488,6 +516,65 @@ module Ghwatch
       unmount_inside(path)
       make_writable(path)
       FileUtils.rm_rf(path)
+    end
+
+    def remove_agent_worktrees(before)
+      made = GIT_LOCK.synchronize { @agent_made.dup.tap { @agent_made.clear } }
+      made.each do |path, branch|
+        next unless File.directory?(path)
+
+        reason = agent_worktree_kept(path)
+        if reason
+          @log.warn("kept worktree #{path} an agent made: #{reason}")
+          next
+        end
+        remove_worktree(Pathname(path))
+        git_result("worktree", "prune")
+        delete_branch(branch) if branch && !before.value?(branch)
+        @log.info("removed worktree #{path} an agent made#{" and its branch #{branch}" if branch}")
+      rescue => e
+        @log.warn("could not remove worktree #{path} an agent made: #{e.message}")
+      end
+    end
+
+    # path => branch (nil when detached) of each worktree but the main one.
+    def worktree_branches
+      result = git_result("worktree", "list", "--porcelain")
+      return nil unless result.success?
+
+      result.stdout.split(/\n\n+/).filter_map do |entry|
+        path = entry[/^worktree (.+)$/, 1] or next
+        next if Pathname(path).expand_path == @project.root.expand_path
+
+        [path, entry[%r{^branch refs/heads/(.+)$}, 1]]
+      end.to_h
+    end
+
+    def own_worktree?(path)
+      inside_worktree_root?(Pathname(path)) && File.basename(path).match?(/\A(?:issue|review-pr|pr)-\d+\z/)
+    end
+
+    def agent_worktree_kept(path)
+      return "a process works in it" if process_inside?(path)
+
+      status = @command.run("git", "status", "--porcelain", chdir: path, timeout: 60)
+      return "git status failed" unless status.success?
+      return "it has changes" unless status.stdout.strip.empty?
+
+      remotes = @command.run("git", "branch", "-r", "--contains", "HEAD", chdir: path, timeout: 60)
+      return "its commit is on no remote branch" unless remotes.success? && !remotes.stdout.strip.empty?
+
+      nil
+    end
+
+    def process_inside?(path)
+      prefix = File.expand_path(path)
+      Dir.glob(File.join(@processes, "[0-9]*", "cwd")).any? do |link|
+        cwd = File.readlink(link)
+        cwd == prefix || cwd.start_with?("#{prefix}/")
+      rescue SystemCallError
+        false
+      end
     end
 
     MOUNTS = "/proc/mounts"

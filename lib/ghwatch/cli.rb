@@ -124,9 +124,9 @@ module Ghwatch
       status_labels = StatusLabels.new(state: state, github: github, config: config, log: log)
       state.status_labels = status_labels
       prompts = PromptStore.new(project: project, config: config)
-      roles = RoleRunner.new(config: config, command: command, prompt_store: prompts, log: log, verbose: options[:verbose],
-        limits: ModelLimits.new(state: state))
       worktrees = WorktreeManager.new(project: project, config: config, github: github, command: command, log: log)
+      roles = RoleRunner.new(config: config, command: command, prompt_store: prompts, log: log, verbose: options[:verbose],
+        limits: ModelLimits.new(state: state), worktrees: worktrees)
       context_builder = ContextBuilder.new(config: config)
       categories = ReleaseCategories.new(github: github, state: state, log: log)
       human_channel = HumanChannel.new(github: github, config: config)
