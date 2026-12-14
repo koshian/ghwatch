@@ -26,6 +26,8 @@ module Ghwatch
       end
       if task.waiting_for_human? && (answer = reply(task, snapshot))
         events["reply"] = answer
+      elsif diagnostic_request?(task, snapshot)
+        events["diagnostic_request"] = {}
       elsif task.state == "waiting_for_human_test" && task.metadata["resume_state"] == "finalizing" &&
           !task.metadata["final_test_reviewed"] && pull_request&.dig("mergedAt") && task.metadata.dig("final_checks", "at") && @config.final_checks_workflow
         events["final_evidence"] = {}
@@ -109,6 +111,17 @@ module Ghwatch
       return true if task.review_state? || task.state == "finalizing"
 
       task.waiting_for_human? && Task::REVIEW_STATES.include?(task.metadata["resume_state"])
+    end
+
+    def diagnostic_request?(task, snapshot)
+      return false unless task.state == "waiting_for_human_input" && task.human_marker &&
+        Task::WORKER_STATES.include?(task.metadata["resume_state"]) && snapshot.pull_request&.dig("state") == "OPEN" &&
+        @config.respond_to?(:final_checks_workflow) && @config.final_checks_workflow
+
+      labelled_comments(task, snapshot).any? do |comment|
+        body = comment["body"].to_s
+        body.include?(task.human_marker) && Result.test_command_request?(body)
+      end
     end
 
     # A reply is any comment by a person after the question, on the PR or the

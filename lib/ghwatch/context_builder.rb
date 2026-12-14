@@ -64,8 +64,10 @@ module Ghwatch
         #{SPLIT_PART_NOTE}
         If a human decision, clarification, reproduction detail, or environment-specific answer
         is required, do not guess. Return waiting_for_human_input with a concise complete
-        question. If implementation is ready but needs real-person verification, return
-        waiting_for_human_test with precise instructions and what remains unverified.
+        question. For remaining manual checks use waiting_for_review and test_preparation.
+        Diagnostic CI workflow: #{@config.respond_to?(:final_checks_workflow) && @config.final_checks_workflow || "none"}
+        #{task.metadata["ci_note"]}
+        #{verification(task, pull_request)}
 
         Current issue:
         #{JSON.pretty_generate(compact_issue(issue))}
@@ -343,7 +345,7 @@ module Ghwatch
 
     def verification(task, pr)
       checks = task.metadata["final_checks"]
-      checks = nil unless checks && checks["head"] == pr["headRefOid"]
+      checks = nil unless checks && pr && checks["head"] == pr["headRefOid"]
       <<~TEXT
         Final workflow for this commit (separate from PR checks):
         #{JSON.generate(checks)}

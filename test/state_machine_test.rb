@@ -71,6 +71,7 @@ class StateMachineTest < Minitest::Test
     "pushed" => {worker: "same", review: "same", checking: "waiting_for_review", build: "waiting_for_review", merge: "waiting_for_review",
                  wait_work: "waiting_for_review"},
     "reply" => {wait_work: "waiting_for_review", wait_final: "finalizing"},
+    "diagnostic_request" => {wait_work: "waiting_for_review"},
     "final_evidence" => {wait_final: "finalizing"},
     "activity" => {worker: "same", review: "same", build: "waiting_for_review", merge: "waiting_for_review"}
   }.freeze
@@ -81,6 +82,7 @@ class StateMachineTest < Minitest::Test
       "waiting_for_human_input" => "waiting_for_human_input", "failed" => "same"
     },
     "worker" => {
+      "ci_pending" => "same",
       "waiting_for_review" => "waiting_for_review", "waiting_for_human_input" => "waiting_for_human_input",
       "continue" => "continuing", "done" => "waiting_for_review", "merged" => "finalizing", "deferred" => "done",
       "no_pr" => "continuing", "no_pr_limit" => "waiting_for_human_input", "no_change_needed" => "waiting_for_human_input",

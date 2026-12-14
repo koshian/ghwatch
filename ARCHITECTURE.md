@@ -210,6 +210,7 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
+| `ci_pending` | unchanged; retry after `checks_poll_interval` |  |
 | `waiting_for_review` | `waiting_for_review`; forget the last review; run now | Human testing is the reviewer's decision; an older `waiting_for_human_test` result is treated alike |
 | `waiting_for_human_input` | `waiting_for_human_input`; resumes the current state; start waiting |  |
 | `continue` | `continuing` (after 3 in a row: ask a person, resuming `continuing`); count a `continue`; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
@@ -306,6 +307,7 @@ the first one with a rule for the task's group is applied.
 | Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); clear the wait; rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | — | — |
 | Someone pushed to the PR | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
 | A person replied after the question (PR or issue) | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
+| Reassess a worker request to run automated tests | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
 | Reassess an earlier test request with final CI results | — | — | — | — | — | — | — | `finalizing`; run now | — |
 | New comment or review by a person | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now | — | `waiting_for_review`; run now | — | — | — |
 <!-- END GENERATED -->

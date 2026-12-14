@@ -788,6 +788,17 @@ or supplies a public justification for accepting an unrelated or pre-existing fa
 That exception expires on a new head, dispatch, attempt or changed job result.
 A fork's branch still needs a manual merge.
 
+During implementation the worker can request `needs_ci` on its open PR to diagnose
+a platform-specific failure. ghwatch starts the configured workflow on the task
+branch in the same repository or reuses a run for the current commit. It polls
+without starting another agent and resumes the worker with job links even on failure.
+A new head ends that wait. Diagnostic runs follow the same rules at merge time.
+
+For `waiting_for_human_input`, agents must identify the missing decision, information,
+access or setup and explain why automation cannot provide it. On upgrade, ghwatch
+revisits old worker questions containing recognized test commands when the PR is
+open and a final workflow is configured. A human reply takes precedence.
+
 The finalizer refreshes these results after merge and sees earlier human test results.
 A failed workflow can still contain a successful job that resolves the issue.
 Reviewers and finalizers must describe the manual observation, why automation cannot

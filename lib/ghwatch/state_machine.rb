@@ -103,6 +103,7 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "worker" => {
+        "ci_pending" => rule(nil, :retry_after_checks),
         "waiting_for_review" => rule("waiting_for_review", :reset_review, :run_now),
         "waiting_for_human_input" => rule("waiting_for_human_input", :start_wait, resume: :current),
         "continue" => rule(:continuing_or_escalate, :count_continue, :retry_later),
@@ -302,6 +303,9 @@ module Ghwatch
       ["reply", "A person replied after the question (PR or issue)", {
         wait_work: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now),
         wait_final: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now)
+      }],
+      ["diagnostic_request", "Reassess a worker request to run automated tests", {
+        wait_work: rule(:resume, :clear_wait, :run_now)
       }],
       ["final_evidence", "Reassess an earlier test request with final CI results", {
         wait_final: rule("finalizing", :run_now)

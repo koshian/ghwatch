@@ -182,6 +182,79 @@ class MergeChecksTest < Minitest::Test
     assert_includes @human.asked.first, "found no runner for macOS"
   end
 
+  def diagnostic_worker
+    @task.state = "implementing"
+    @github.pr.merge!("headRefName" => @task.branch, "headRepository" => {"nameWithOwner" => "o/r"})
+    @config = @reviewer.instance_variable_get(:@config)
+    @config.final_checks_workflow = "ci.yml"
+    Ghwatch::Actions::Worker.new(project: nil, config: @config, state: @reviewer.instance_variable_get(:@state),
+      github: @github, roles: nil, context_builder: nil, human_channel: @human, worktrees: nil, command: nil)
+  end
+
+  def test_worker_resumes_from_failed_diagnostic_ci_without_asking_a_person
+    worker = diagnostic_worker
+    outcome = OpenStruct.new(data: {"status" => "needs_ci", "pr" => 5})
+    worker.send(:apply_result, @task, outcome)
+    assert_equal [["ci.yml", "b"]], @github.dispatches
+    worker.run(@task)
+    assert_equal "implementing", @task.state
+    assert_in_delta Time.now.to_i + 60, @task.retry_at, 2
+    run = {"id" => 20, "run_attempt" => 1, "status" => "in_progress"}
+    @github.runs = {"h1" => [run]}
+    worker.run(@task)
+    run["status"] = "completed"
+    run["conclusion"] = "failure"
+    refute worker.send(:waiting_for_ci?, @task, @github.pr)
+    refute @task.metadata.key?("diagnostic_ci")
+    context = Ghwatch::ContextBuilder.new(config: @config).worker(task: @task, issue: @github.issue(4), pull_request: @github.pr)
+    assert_includes context, "Windows ARM64"
+    assert_includes context, "Inspect the logs"
+    worker.send(:apply_result, @task, outcome)
+    assert_equal 1, @github.dispatches.length
+    assert_empty @human.asked
+  end
+
+  def test_diagnostic_ci_reuses_runs_and_stops_waiting_on_push
+    worker = diagnostic_worker
+    @github.runs = {"h1" => [{"id" => 21, "run_attempt" => 1, "status" => "queued"}]}
+    worker.send(:request_ci, @task, {"pr" => 5})
+    assert_empty @github.dispatches
+    @github.pr["headRefOid"] = "h2"
+    refute worker.send(:waiting_for_ci?, @task, @github.pr)
+    @github.own = false
+    worker.send(:request_ci, @task, {"pr" => 5})
+    assert_empty @github.dispatches
+    assert_raises(RuntimeError) { worker.send(:request_ci, @task, {"pr" => 6}) }
+  end
+
+  def test_a_worker_question_about_running_a_test_resumes_implementation
+    diagnostic_worker
+    @task.state = "waiting_for_human_input"
+    @task.human_marker = "<!-- ghwatch:human-question:x -->"
+    @task.metadata["resume_state"] = "implementing"
+    question = {"id" => 1, "body" => "Windows で次を実行し、結果を共有してください。 `cargo test --locked` #{@task.human_marker}"}
+    issue = @github.issue(4).merge("comments" => [question])
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    snapshot = OpenStruct.new(issue: issue, pull_request: @github.pr)
+    observer = Ghwatch::Observer.new(github: @github, config: @config)
+    events = observer.events(@task, snapshot)
+    issue["comments"] << {"id" => 2, "body" => "Done", "user" => {"login" => "person"}}
+    assert observer.events(@task, snapshot).key?("reply")
+    refute observer.events(@task, snapshot).key?("diagnostic_request")
+    @reviewer.send(:machine).react(@task, events)
+    assert_equal "implementing", @task.state
+    assert_nil @task.human_marker
+  end
+
+  def test_questions_cannot_bypass_automation_checks
+    data = {"status" => "waiting_for_human_input", "question" => "Please run cargo test"}
+    assert_raises(Ghwatch::Result::ProtocolError) { Ghwatch::Result.validate_human_input(data) }
+    data["input_kind"] = "access"
+    data["automation_limit"] = "Forbidden by GitHub"
+    assert_raises(Ghwatch::Result::ProtocolError) { Ghwatch::Result.validate_human_input(data) }
+    Ghwatch::Result.validate_human_input(data.merge("question" => "Can you grant access to Actions?"))
+  end
+
   def failed_workflow
     @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
     @github.pr["statusCheckRollup"] = checks("SUCCESS")

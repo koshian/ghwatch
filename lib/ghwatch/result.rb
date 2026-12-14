@@ -20,6 +20,33 @@ module Ghwatch
       raise ProtocolError, "invalid ghwatch result JSON: #{e.message}"
     end
 
+    # Also recognize old questions, which have no structured reason.
+    def test_command_request?(text)
+      command = /\b(?:cargo (?:\+\S+ )?test|npm test|pnpm test|pytest|rake test|go test|gh workflow run)\b/i
+      text.match?(command) && text.match?(/実行して|実行し[、,]|試して|走らせて|\b(?:please run|could you (?:please )?run|can you run|please try)\b/i)
+    end
+
+    def validate_human_input(data)
+      return unless data["status"] == "waiting_for_human_input"
+
+      kind = data["input_kind"]
+      reason = data["automation_limit"]
+      unless %w[decision missing_information access environment_setup].include?(kind) && reason.is_a?(String) && !reason.strip.empty?
+        raise ProtocolError, "human input requires input_kind and automation_limit"
+      end
+      if data.values_at("body", "question", "comment").any? { |text| test_command_request?(text.to_s) }
+        raise ProtocolError, "run automated checks yourself or request diagnostic CI"
+      end
+    end
+
+    HUMAN_INPUT = <<~TEXT
+      Never delegate automated tests, CI runs or log retrieval to a person through any
+      status. Check available automation even when the host OS differs. For
+      waiting_for_human_input include input_kind (decision, missing_information, access
+      or environment_setup) and automation_limit (why you cannot obtain this yourself).
+      Ask only for the missing decision, information, permission or setup.
+    TEXT
+
     def validate_human_test(role, data)
       return unless %w[reviewer deep_reviewer finalizer].include?(role.to_s) && data["status"] == "waiting_for_human_test"
 
@@ -38,7 +65,7 @@ module Ghwatch
     TEXT
 
     def contract_for(role)
-      case role.to_s
+      contract = case role.to_s
       when "triage"
         triage_contract
       when "worker"
@@ -54,6 +81,7 @@ module Ghwatch
       else
         generic_contract
       end
+      %w[worker reviewer deep_reviewer finalizer splitter].include?(role.to_s) ? "#{HUMAN_INPUT}\n#{contract}" : contract
     end
 
     def generic_contract
@@ -189,7 +217,7 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "waiting_for_review|waiting_for_human_input|continue|done|deferred|needs_split",
+          "status": "waiting_for_review|needs_ci|waiting_for_human_input|continue|done|deferred|needs_split",
           "pr": 123,
           "question": "human-facing question, for waiting_for_human_input",
           "summary": "for the PR: what you changed and why, which review points or failed checks it answers, and what you verified",
@@ -202,6 +230,14 @@ module Ghwatch
           "reason": "short reason when useful"
         }
         #{END_MARKER}
+
+        For diagnosis on another platform, inspect existing CI jobs and logs first.
+        If the configured workflow covers the platform, push the diagnostic change and
+        return needs_ci with the open PR number. ghwatch starts or reuses the workflow,
+        waits, then resumes implementation with job links. Inspect the logs and fix the
+        cause. Do not request another run for the same completed commit. This is distinct
+        from a test build for a person. If no workflow is configured use available project
+        automation yourself. A diagnostic PR is not ready for review.
 
         Once the change is implemented, verified with the project's own tools and pushed,
         return waiting_for_review with the PR number; do not claim it before the branch is

@@ -13,6 +13,11 @@ module Ghwatch
 
       def run(task)
         snapshot = TaskSnapshot.capture(task: task, github: @github)
+        if task.metadata["diagnostic_ci"] && waiting_for_ci?(task, snapshot.pull_request)
+          decide(task, "worker", "ci_pending")
+          @state.save_task(task)
+          return
+        end
         if snapshot.pull_request && !task.worktree
           @worktrees.prepare_pull_request(task, snapshot.pull_request, state: @state)
           @state.save_task(task)
@@ -28,6 +33,7 @@ module Ghwatch
           split_note: split_note(task),
           categories: category_list
         )
+        task.metadata.delete("ci_note")
         outcome = @roles.run("worker", context: context, cwd: task.worktree || @project.root, task: task)
         remember_outcome(task, outcome)
 
@@ -50,6 +56,53 @@ module Ghwatch
 
       private
 
+      def request_ci(task, data)
+        number = Integer(data.fetch("pr").to_s, 10)
+        raise "unexpected diagnostic PR" if task.pr_number && task.pr_number != number
+
+        pr = @github.pull_request(number)
+        raise "unexpected diagnostic branch" unless pr["state"] == "OPEN" && pr["headRefName"] == task.branch
+
+        task.pr_number = number
+        workflow = @config.final_checks_workflow
+        unless workflow && pr.dig("headRepository", "nameWithOwner") && @github.own_branch?(pr)
+          task.metadata["ci_note"] = "Diagnostic dispatch unavailable for this branch. Inspect existing checks and use other automation."
+          return decide(task, "worker", "no_change")
+        end
+
+        head = pr.fetch("headRefOid")
+        result = FinalChecks.new(@github, workflow).refresh(task, head)
+        if result && result["status"] == "completed"
+          task.metadata["ci_note"] = "CI already finished on this head. Inspect the job logs before continuing."
+          return decide(task, "worker", "no_change")
+        end
+        unless result
+          begin
+            @github.dispatch_workflow(workflow, ref: task.branch)
+          rescue => e
+            raise unless e.message.match?(/HTTP (403|404|422)|workflow_dispatch/)
+
+            task.metadata["ci_note"] = "Diagnostic workflow dispatch was refused: #{e.message}. Check permissions and workflow support."
+            return decide(task, "worker", "no_change")
+          end
+        end
+        task.metadata["diagnostic_ci"] = {"head" => head, "workflow" => workflow, "at" => Time.now.to_i}
+        decide(task, "worker", "ci_pending")
+      end
+
+      def waiting_for_ci?(task, pr)
+        pending = task.metadata.fetch("diagnostic_ci")
+        if pr && pr["headRefOid"] == pending["head"] && @config.final_checks_workflow == pending["workflow"]
+          result = FinalChecks.new(@github, pending["workflow"]).refresh(task, pending["head"])
+          return true if result ? result["status"] != "completed" : Time.now.to_i < pending["at"] + 600
+
+          task.metadata["ci_note"] = result ? "Diagnostic CI finished. Inspect the logs and continue implementation." :
+            "Diagnostic CI did not appear. Check the dispatch and branch before retrying."
+        end
+        task.metadata.delete("diagnostic_ci")
+        false
+      end
+
       def no_op_continue?(task, before_snapshot, repository_before, outcome)
         return false unless outcome.data["status"] == "continue"
 
@@ -66,6 +119,8 @@ module Ghwatch
         task.metadata.delete("no_pr_streak") unless %w[waiting_for_review waiting_for_human_test done].include?(data["status"])
 
         case data["status"]
+        when "needs_ci"
+          request_ci(task, data)
         when "waiting_for_review", "waiting_for_human_test"
           pull_request = if data["pr"]
             @github.pull_request(Integer(data["pr"].to_s, 10))
