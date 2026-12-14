@@ -101,8 +101,7 @@ module Ghwatch
         end
       end
 
-      def handle_ci_result(task, pr, outcome, role)
-        data = outcome.data
+      def handle_ci_result(task, pr, outcome, role, data)
         status = data["status"]
         return false unless %w[merge changes_requested rerun_checks rerun_final_checks waiting_for_dependency].include?(status)
 
@@ -154,17 +153,16 @@ module Ghwatch
           title = dependency["title"].to_s.strip
           return if title.empty?
 
-          number = @github.open_issue_titled(title)&.fetch("number")
-          unless number
-            return unless @config.file_found_issues? && !dependency["body"].to_s.strip.empty?
-
-            number = file_found_issue(task, dependency, title, outcome)
-          end
+          number = found_issue_number(task, dependency, title, outcome)
         end
         return unless number&.positive? && number != task.issue_number && number != task.pr_number
 
         issue = @github.reference(number)
-        return unless issue["kind"] == "issue" && issue["state"] == "open"
+        unless issue["kind"] == "issue" && issue["state"] == "open"
+          # A closed finding must not hide a new open blocker with the same title.
+          task.metadata["found_issues"]&.delete(title) if title
+          return
+        end
 
         seen = [task.issue_number]
         current = number

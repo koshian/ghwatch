@@ -71,6 +71,7 @@ module Ghwatch
         end
 
         if outcome.data["status"] == "deep_review" && role == "reviewer"
+          with_found_issues(task, outcome.data, outcome)
           @state.save_task(task)
           return run(task, role: "deep_reviewer")
         end
@@ -402,10 +403,10 @@ module Ghwatch
 
       def apply_result(task, pull_request, outcome, workspace: nil)
         role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
-        return if handle_ci_result(task, pull_request, outcome, role)
+        data = with_found_issues(task, outcome.data, outcome)
+        return if handle_ci_result(task, pull_request, outcome, role, data)
 
         task.metadata.delete("test_build_failure")
-        data = with_found_issues(task, outcome.data, outcome)
         initial_signature = @github.review_signature(pull_request)
         task.metadata.delete("commented_review")
 
@@ -527,21 +528,29 @@ module Ghwatch
       # when an open issue already has it.
       def with_found_issues(task, data, outcome)
         found = Array(data["new_issues"]).select { |issue| issue.is_a?(Hash) && !issue["title"].to_s.strip.empty? && !issue["body"].to_s.strip.empty? }
-        return data if found.empty? || !@config.file_found_issues? || data["body"].to_s.strip.empty?
+        return data if found.empty? || !@config.file_found_issues?
 
-        filed = task.metadata["found_issues"] ||= {}
         lines = found.filter_map do |issue|
           title = issue["title"].strip
-          number = filed[title] || @github.open_issue_titled(title)&.fetch("number") || file_found_issue(task, issue, title, outcome)
-          next unless number
-
-          filed[title] = number
-          "- ##{number} #{title}"
-        end
-        return data if lines.empty?
+          number = found_issue_number(task, issue, title, outcome)
+          "- ##{number} #{title}" if number
+        end.uniq
+        return data if lines.empty? || data["body"].to_s.strip.empty?
 
         heading = japanese? ? "別の Issue にしたもの:" : "Filed as separate issues:"
         data.merge("body" => "#{data["body"].rstrip}\n\n#{heading}\n#{lines.join("\n")}")
+      end
+
+      # Both paths can report the same problem before GitHub search indexes it.
+      def found_issue_number(task, issue, title, outcome)
+        filed = task.metadata["found_issues"] ||= {}
+        return filed[title] if filed[title]
+
+        number = @github.open_issue_titled(title)&.fetch("number")
+        if !number && @config.file_found_issues? && !issue["body"].to_s.strip.empty?
+          number = file_found_issue(task, issue, title, outcome)
+        end
+        filed[title] = number if number
       end
 
       def file_found_issue(task, issue, title, outcome)

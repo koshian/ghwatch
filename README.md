@@ -534,7 +534,9 @@ Only a defect or regression the PR
 introduces or worsens, or an unmet completion condition of the issue, blocks a PR. Problems
 the base branch already has, and rare failure paths outside the issue that lose no data in
 ordinary use, are filed as separate issues and linked in the review (`file_found_issues`,
-default on; an open issue with the same title is linked instead). Triage treats such an issue
+default on; an open issue with the same title is linked instead). Filing also runs
+when a review requests a CI rerun, waits for a dependency, retries or hands off to
+deep review, even if the review has no public comment. Triage treats such an issue
 as a report, not a maintainer's decision to do it. When rework added a mechanism,
 reviewers first ask whether a simpler form would do. After two review rounds in a row on one
 theme, ghwatch asks a person to choose a direction instead of sending the PR back a third

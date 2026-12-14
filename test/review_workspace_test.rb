@@ -87,6 +87,13 @@ class ReviewWorkspaceTest < Minitest::Test
 
   def test_deep_review_uses_the_prepared_workspace_and_can_accept_the_tested_head
     def @config.auto_merge? = true
+    def @config.file_found_issues? = true
+    def @github.open_issue_titled(title) = nil
+    filed = []
+    @github.define_singleton_method(:create_issue) { |title, body, **|
+      filed << title
+      81
+    }
     worktrees = Minitest::Mock.new
     2.times do
       worktrees.expect(:prepare_review, "/review/pr-167") { |task, pr, **options| task == @task && pr["headRefOid"] == "tested-head" }
@@ -95,8 +102,10 @@ class ReviewWorkspaceTest < Minitest::Test
     %w[deep_review merge].each_with_index do |status, index|
       role = (index == 0) ? "reviewer" : "deep_reviewer"
       outcome = Ghwatch::RoleRunner::Outcome.new(success: true, role: role, runner: "test", model: "test",
-        data: {"status" => status}, error_kind: nil, error: nil, raw_output: "")
+        data: {"status" => status, "new_issues" => [{"title" => "Existing problem", "body" => "Steps"}]},
+        error_kind: nil, error: nil, raw_output: "")
       roles.expect(:run, outcome) do |actual_role, **options|
+        assert_equal ["Existing problem"], filed if role == "deep_reviewer"
         assert_equal role, actual_role
         assert_equal "/review/pr-167", options.fetch(:cwd)
         true
@@ -109,6 +118,7 @@ class ReviewWorkspaceTest < Minitest::Test
     )
     reviewer.run(@task)
     assert_equal "ready_to_merge", @task.state
+    assert_equal ["Existing problem"], filed
     assert @task.retry_due?
     assert_equal @github.review_signature(@github.pull_request_data), @task.last_review_signature
     worktrees.verify

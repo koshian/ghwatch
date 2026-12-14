@@ -18,6 +18,12 @@ class FoundIssuesTest < Minitest::Test
       @open_titles = {}
     end
 
+    def repo_name = "o/r"
+
+    def reference(number) = {"kind" => "issue", "state" => "open"}
+
+    def rerun_failed_checks(pr) = true
+
     def review_signature(pr) = "review"
 
     def post_pr_comment(number, body, kind:, model_signature: nil) = @comments << body
@@ -33,7 +39,10 @@ class FoundIssuesTest < Minitest::Test
   def setup
     @github = Github.new
     @config = OpenStruct.new(retry_after: 60, file_found_issues?: true, human_language: "en")
-    @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: @config, state: Struct.new(:x) { def save_task(task) = task }.new,
+    @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: @config, state: Struct.new(:x) {
+      def save_task(task) = task
+      def task_for_issue(number) = nil
+    }.new,
       github: @github, roles: nil, context_builder: nil, human_channel: nil, log: Ghwatch::Log.new(StringIO.new))
     @task = Ghwatch::Task.for_issue(4, branch: "b", worktree: nil)
     @task.pr_number = 5
@@ -59,6 +68,35 @@ class FoundIssuesTest < Minitest::Test
     review([{"title" => "Saving credentials blocks the UI thread", "body" => "Steps again"}])
     assert_equal 1, @github.created.size, "a later round links the issue it already filed"
     assert_includes @github.comments.last, "- #101 Saving credentials blocks the UI thread"
+  end
+
+  def ci_review(status, **data)
+    @config[:reviewer_requires_green_checks?] = true
+    @config.checks_poll_interval = 60
+    pr = {"headRefOid" => "h", "statusCheckRollup" => [{"name" => "CI", "conclusion" => "FAILURE"}]}
+    outcome = OpenStruct.new(role: "deep_reviewer", data: data.merge("status" => status), signature: "codex")
+    @reviewer.send(:apply_result, @task, pr, outcome)
+  end
+
+  def test_dependency_and_other_findings_are_filed_once_and_linked
+    blocker = {"title" => "Audit fails", "body" => "On the base branch"}
+    other = {"title" => "Missing message", "body" => "Steps"}
+    ci_review("waiting_for_dependency", "body" => "Blocked", "dependency" => blocker, "new_issues" => [blocker, other])
+    assert_equal ["Audit fails", "Missing message"], @github.created.map(&:first)
+    assert_equal 101, @task.metadata.dig("ci_dependency", "number")
+    assert_equal "waiting_for_dependency", @task.state
+    assert_includes @github.comments.last, "#102 Missing message"
+    assert_includes @github.comments.last, "https://github.com/o/r/issues/101"
+  end
+
+  def test_early_returns_file_findings_without_posting_a_review_or_approving
+    %w[retry merge rerun_checks].each_with_index do |status, index|
+      issue = {"title" => "Finding #{index}", "body" => "Steps"}
+      ci_review(status, "new_issues" => [issue])
+      assert_equal index + 1, @github.created.size
+      assert_equal((status == "rerun_checks") ? "ready_to_merge" : "waiting_for_review", @task.state)
+    end
+    assert_empty @github.comments
   end
 
   def test_nothing_is_filed_when_turned_off

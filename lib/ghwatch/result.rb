@@ -398,8 +398,9 @@ module Ghwatch
         the PR from merging, say so under a heading of its own (waiting for a person's check),
         not under blocking. Put each existing or out-of-scope problem worth fixing in new_issues as
         well, written for the issue's readers: what happens, steps to reproduce, the code
-        involved, and why it is outside this PR. ghwatch files them and links them in the
-        review; do not file them yourself. First search the open issues (gh issue list
+        involved, and why it is outside this PR. Include new_issues even for CI reruns,
+        dependency waits, retries and deep_review. Report the blocker in dependency once.
+        ghwatch files the issues and links them when posting a review. Do not file them yourself. First search the open issues (gh issue list
         --search) and name an existing one in body instead of repeating it. When you narrow the
         scope, name each finding you leave out and what stays unverified; never drop one
         silently.
