@@ -100,6 +100,12 @@ class LeftoverWorktreeTest < Minitest::Test
     used = forgotten("issue-8")
     review = forgotten("review-pr-9")
     other = @root.join(".worktrees/issue-10").tap(&:mkpath)
+    other.join(".git").write("gitdir: /elsewhere/.git/worktrees/other\n")
+    notes = @root.join(".worktrees/issue-14").tap(&:mkpath)
+    notes.join("notes.txt").write("someone else's\n")
+    @root.join(".git/info/exclude").write("target/\n")
+    halfway = forgotten("issue-13")
+    halfway.children.reject { |child| child.basename.to_s == "target" }.each { |child| FileUtils.rm_rf(child) }
     named = forgotten("issue-11-investigate")
     live = @root.join(".worktrees/issue-12")
     run_git("worktree", "add", "--detach", live.to_s)
@@ -108,7 +114,9 @@ class LeftoverWorktreeTest < Minitest::Test
     refute gone.exist?
     refute review.exist?
     assert used.exist?
-    assert other.exist?, "a directory that was never a worktree is kept"
+    assert other.exist?, "another repository's worktree is kept"
+    refute halfway.exist?, "what a removal that stopped halfway left goes"
+    assert notes.exist?, "files the repository does not ignore are kept"
     assert named.exist?, "only ghwatch's own names are looked at"
     assert live.exist?
   end

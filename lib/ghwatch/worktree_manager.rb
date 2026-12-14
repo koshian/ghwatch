@@ -497,25 +497,51 @@ module Ghwatch
       return if git_result("worktree", "remove", "--force", path.to_s).success?
 
       @log.warn("git worktree remove failed for #{path}; removing reserved ghwatch worktree directory")
-      FileUtils.rm_rf(path)
-      raise "could not remove #{path}" if path.exist?
+      remove_tree(path)
     end
 
     # A directory left after git forgot the worktree. Removed only when its
     # .git file still names this worktree's (now missing) administrative
-    # directory, so unrelated directories are never deleted.
+    # directory, or, after a removal that stopped halfway, when nothing but
+    # what the repository ignores (build outputs) is left, so unrelated
+    # directories are never deleted.
     def remove_leftover(path)
       link = path.join(".git")
       gitdir = link.file? && link.read[/\Agitdir: (.+)$/, 1]
-      unless gitdir && File.basename(gitdir) == path.basename.to_s &&
-          File.basename(File.dirname(gitdir)) == "worktrees" && !File.exist?(gitdir)
-        raise "not a leftover of a ghwatch worktree: #{path}"
-      end
+      own = gitdir && File.basename(gitdir) == path.basename.to_s &&
+        File.basename(File.dirname(gitdir)) == "worktrees" && !File.exist?(gitdir)
+      raise "not a leftover of a ghwatch worktree: #{path}" unless own || only_ignored_left?(path)
 
       @log.warn("removing leftover of an unregistered ghwatch worktree #{path}")
       unmount_inside(path)
       make_writable(path)
+      remove_tree(path)
+    end
+
+    def only_ignored_left?(path)
+      children = path.children
+      return false if children.empty? || children.any? { |child| child.basename.to_s == ".git" }
+
+      children.all? do |child|
+        name = child.basename.to_s + (child.directory? ? "/" : "")
+        git_result("check-ignore", "-q", "--no-index", name).success?
+      end
+    end
+
+    # A test run in a rootless container leaves files owned by one of the
+    # user's subordinate ids, which only that container's user namespace can
+    # remove.
+    def remove_tree(path)
       FileUtils.rm_rf(path)
+      return unless path.exist?
+
+      begin
+        result = @command.run("podman", "unshare", "rm", "-rf", path.to_s, timeout: 600)
+        @log.warn("removed #{path} in podman's user namespace") if result.success? && !path.exist?
+      rescue => e
+        @log.warn("could not run podman unshare for #{path}: #{e.message}")
+      end
+      raise "could not remove #{path}" if path.exist?
     end
 
     def remove_agent_worktrees(before)
@@ -605,6 +631,8 @@ module Ghwatch
       Find.find(path.to_s) do |entry|
         stat = File.lstat(entry)
         File.chmod(stat.mode | 0o700, entry) if stat.directory?
+      rescue Errno::EPERM, Errno::EACCES
+        nil
       end
     end
 
