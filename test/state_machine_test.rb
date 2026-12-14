@@ -71,6 +71,7 @@ class StateMachineTest < Minitest::Test
     "pushed" => {worker: "same", review: "same", checking: "waiting_for_review", build: "waiting_for_review", merge: "waiting_for_review",
                  wait_work: "waiting_for_review"},
     "reply" => {wait_work: "waiting_for_review", wait_final: "finalizing"},
+    "final_evidence" => {wait_final: "finalizing"},
     "activity" => {worker: "same", review: "same", build: "waiting_for_review", merge: "waiting_for_review"}
   }.freeze
 
@@ -87,6 +88,7 @@ class StateMachineTest < Minitest::Test
       "handoff_failed" => "waiting_for_human_input", "failed" => "same", "needs_split" => "splitting"
     },
     "reviewer" => {
+      "rerunning" => "ready_to_merge",
       "branch_updated" => "same", "merge" => "ready_to_merge", "split" => "splitting", "changes_requested" => "changes_requested",
       "author_changes" => "waiting_for_review", "workspace_diverged" => "waiting_for_human_input",
       "waiting_for_human_input" => "waiting_for_human_input", "waiting_for_human_test" => "waiting_for_human_test",
@@ -100,6 +102,7 @@ class StateMachineTest < Minitest::Test
       "pr_changed" => "waiting_for_review", "retry" => "same", "failed" => "same"
     },
     "merge" => {
+      "final_failed" => "waiting_for_review",
       "pr_changed" => "waiting_for_review", "pending" => "same", "manual" => "same", "no_merge" => "same",
       "refused" => "waiting_for_human_input", "checks_failed" => "waiting_for_human_input",
       "merged" => "finalizing"

@@ -22,6 +22,14 @@ module Ghwatch
           return
         end
 
+        if @config.respond_to?(:final_checks_workflow) && @config.final_checks_workflow
+          checks = FinalChecks.new(@github, @config.final_checks_workflow).refresh(task, snapshot.pull_request["headRefOid"])
+          if checks && checks["status"] != "completed"
+            decide(task, "finalizer", "retry")
+            @state.save_task(task)
+            return
+          end
+        end
         context = @context_builder.finalizer(
           task: task,
           issue: snapshot.issue,
@@ -55,7 +63,10 @@ module Ghwatch
         when "waiting_for_human_input"
           wait_for_human(task, data.fetch("comment"), outcome, kind: "human-question")
         when "waiting_for_human_test"
-          wait_for_human(task, data.fetch("comment"), outcome, kind: "human-test")
+          unless task.human_marker && task.metadata["resume_state"] == "finalizing"
+            wait_for_human(task, data.fetch("comment"), outcome, kind: "human-test")
+          end
+          task.metadata["final_test_reviewed"] = true
         when "retry"
           nil
         else

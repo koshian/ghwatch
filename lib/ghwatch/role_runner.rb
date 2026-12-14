@@ -80,6 +80,7 @@ module Ghwatch
         if invocation.success?
           begin
             data = Result.parse(invocation.output)
+            Result.validate_human_test(role, data)
             return Outcome.new(
               success: true,
               role: role.to_s,

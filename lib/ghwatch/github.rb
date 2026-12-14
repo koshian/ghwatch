@@ -462,7 +462,24 @@ module Ghwatch
     # The runs of a workflow started by workflow_dispatch on a commit.
     def dispatched_runs(workflow, head_sha:)
       gh_api("repos/#{repo_name}/actions/workflows/#{workflow}/runs?event=workflow_dispatch&head_sha=#{head_sha}&per_page=20")
-        .fetch("workflow_runs", []).map { |run| run.slice("id", "status", "conclusion", "created_at") }
+        .fetch("workflow_runs", []).map { |run| run.slice("id", "status", "conclusion", "created_at", "run_attempt", "html_url") }
+    end
+
+    def workflow_jobs(id)
+      jobs = []
+      page = 1
+      loop do
+        batch = gh_api("repos/#{repo_name}/actions/runs/#{Integer(id)}/jobs?filter=latest&per_page=100&page=#{page}").fetch("jobs")
+        jobs.concat(batch.map { |job| job.slice("id", "name", "status", "conclusion", "html_url") })
+        break if batch.length < 100
+
+        page += 1
+      end
+      jobs.sort_by { |job| job.fetch("id") }
+    end
+
+    def rerun_final_checks(id)
+      gh("run", "rerun", Integer(id).to_s, "--failed")
     end
 
     # Whether the PR's head is a branch of this repository, where a workflow

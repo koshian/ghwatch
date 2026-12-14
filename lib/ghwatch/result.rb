@@ -20,6 +20,23 @@ module Ghwatch
       raise ProtocolError, "invalid ghwatch result JSON: #{e.message}"
     end
 
+    def validate_human_test(role, data)
+      return unless %w[reviewer deep_reviewer finalizer].include?(role.to_s) && data["status"] == "waiting_for_human_test"
+
+      %w[human_task automation_limit verified].each do |key|
+        value = data[key]
+        raise ProtocolError, "human test requires #{key}" unless value.is_a?(String) && !value.strip.empty?
+      end
+    end
+
+    HUMAN_TEST = <<~TEXT
+      Check CI and logs yourself. Never ask a person to run CI, inspect logs or perform
+      an automated check. Missing evidence alone does not require a human. For
+      waiting_for_human_test include three required nonempty strings in the result:
+      human_task (specific manual observation), automation_limit (why CI and automation
+      cannot establish it), and verified (checks already performed and their results).
+    TEXT
+
     def contract_for(role)
       case role.to_s
       when "triage"
@@ -242,6 +259,11 @@ module Ghwatch
     def reviewer_contract(role)
       deep_option = (role.to_s == "reviewer") ? "|deep_review" : ""
       <<~TEXT
+        #{HUMAN_TEST}
+        For a failed final workflow inspect the failed jobs and logs. Use changes_requested
+        for a regression, rerun_final_checks for a transient failure, or merge only for
+        demonstrably unrelated or pre-existing failures. In that case include a
+        final_checks_exception string with evidence and job links for publication.
         This is a review role. You may build and run verification in the prepared workspace,
         creating build outputs, logs and screenshots, and you may start CI or test-build
         workflows for the PR commit. Do not edit source, create commits, push branches,
@@ -251,7 +273,8 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "merge|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
+          "status": "merge|rerun_final_checks|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
+          "final_checks_exception": "",
           "body": "human-facing review in the form the role instructions describe",
           "reporter_message": "for waiting_for_human_test with a related issue: the request to the reporter",
           "human_check": "for waiting_for_human_test: screenshots or run",
@@ -352,7 +375,7 @@ module Ghwatch
         not authorize merge; the same head is not reviewed again until something changes.
         Do not wait for CI and do not return comment or retry only because checks are still
         running: judge the change. ghwatch merges only after the required checks pass and
-        sends the PR back to the worker if they fail. Mention unfinished checks in the body.
+        sends ordinary PR check failures to the worker. Mention unfinished checks in the body.
         Do not wait for a test build you start for a person either: return
         waiting_for_human_test with its Actions run id in test_build_runs, and write body and
         reporter_message as the request to post once it is built, without links to the build;
@@ -492,6 +515,10 @@ module Ghwatch
       <<~TEXT
         Do not edit source code. Verify whether the merged work resolves the related issue.
         Return the final GitHub action to ghwatch.
+        #{HUMAN_TEST}
+        Use the final workflow jobs for the merged head, including successful jobs in
+        a failed run. Verify the relevant test logs. If automated evidence is temporarily
+        unavailable use retry. A reviewer's earlier local limitations may be obsolete.
         A person's check belongs before the merge, and the review asks for it there. If one
         the issue asked for was left undone, you may still ask for it, but say plainly in
         comment that it was missed before the merge.

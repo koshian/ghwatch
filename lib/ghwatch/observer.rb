@@ -26,6 +26,9 @@ module Ghwatch
       end
       if task.waiting_for_human? && (answer = reply(task, snapshot))
         events["reply"] = answer
+      elsif task.state == "waiting_for_human_test" && task.metadata["resume_state"] == "finalizing" &&
+          !task.metadata["final_test_reviewed"] && pull_request&.dig("mergedAt") && task.metadata.dig("final_checks", "at") && @config.final_checks_workflow
+        events["final_evidence"] = {}
       end
       events["activity"] = {} if activity?(task, snapshot, observed)
       events
@@ -76,7 +79,11 @@ module Ghwatch
     def failed_checks(pull_request)
       return [] unless @config.reviewer_requires_green_checks?
 
-      @github.failed_checks(pull_request).sort
+      failed = @github.failed_checks(pull_request).sort
+      return failed if failed.empty? || !@config.respond_to?(:final_checks_workflow) || !@config.final_checks_workflow
+
+      ordinary = FinalChecks.new(@github, @config.final_checks_workflow).ordinary_checks(pull_request)
+      @github.failed_checks(ordinary).sort
     end
 
     # Only tasks ghwatch started abandon their work when the issue closes.

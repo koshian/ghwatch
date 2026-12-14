@@ -36,6 +36,9 @@ module Ghwatch
         task.issue_number ||= linked_issue_number(pull_request)
         issue = task.issue_number && with_split_plan(@github.issue(task.issue_number))
         return if update_behind_branch(task, pull_request)
+        if task.metadata["final_checks"]
+          FinalChecks.new(@github, @config.final_checks_workflow).refresh(task, pull_request["headRefOid"])
+        end
         return if skip_repeat_review(task, snapshot, pull_request)
 
         workspace = review_workspace(task, pull_request) or return
@@ -118,6 +121,9 @@ module Ghwatch
         return keep_unmerged(task, pull_request) if Github.no_merge?(pull_request)
         return "manual" unless @config.auto_merge?
 
+        if @config.reviewer_requires_green_checks? && !@github.checks_green?(pull_request) && @config.final_checks_workflow
+          pull_request = FinalChecks.new(@github, @config.final_checks_workflow).ordinary_checks(pull_request)
+        end
         checks_ready = !@config.reviewer_requires_green_checks? || @github.checks_green?(pull_request)
         unless checks_ready
           return "pending" if @github.checks_pending?(pull_request)
@@ -207,11 +213,18 @@ module Ghwatch
           return "manual"
         end
 
-        runs = @github.dispatched_runs(workflow, head_sha: head)
-        return (runs.all? { |run| run["status"] == "completed" }) ? nil : "pending" unless runs.empty?
+        result = FinalChecks.new(@github, workflow).refresh(task, head)
+        if result
+          return "pending" unless result["status"] == "completed"
+          return nil unless FinalChecks.failed?(result)
+          return nil if result["exception"]
+          return "pending" if result["rerun_at"] && Time.now.to_i < result["rerun_at"] + FINAL_CHECKS_START
+
+          return "final_failed"
+        end
 
         started = task.metadata["final_checks"]
-        return "pending" if started && started["head"] == head && Time.now.to_i < started["at"] + FINAL_CHECKS_START
+        return "pending" if started && started["at"] && started["head"] == head && Time.now.to_i < started["at"] + FINAL_CHECKS_START
 
         begin
           @github.dispatch_workflow(workflow, ref: pull_request.fetch("headRefName"))
@@ -381,18 +394,39 @@ module Ghwatch
       end
 
       def apply_result(task, pull_request, outcome, workspace: nil)
+        checks = task.metadata["final_checks"]
+        role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
+        failed = FinalChecks.failed?(checks) && checks["head"] == pull_request["headRefOid"]
+        if outcome.data["status"] == "rerun_final_checks"
+          return decide(task, role, "retry") unless failed
+
+          @github.rerun_final_checks(checks.fetch("run_id"))
+          checks["rerun_at"] = Time.now.to_i
+          checks.delete("exception")
+          task.last_review_signature = @github.review_signature(pull_request)
+          return decide(task, role, "rerunning")
+        end
+        if failed && outcome.data["status"] == "merge"
+          reason = outcome.data["final_checks_exception"]
+          unless reason.is_a?(String) && !reason.strip.empty?
+            task.last_error = "Missing justification for failed final checks"
+            return decide(task, role, "retry")
+          end
+          checks["exception"] = reason.strip
+        end
         task.metadata.delete("test_build_failure")
         data = with_found_issues(task, outcome.data, outcome)
         initial_signature = @github.review_signature(pull_request)
         task.metadata.delete("commented_review")
 
-        role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
         remember_reviewed_head(task, pull_request, role) unless data["status"] == "retry"
         mark_no_merge(task, data)
         @categories.apply(task.pr_number, data["category"]) if @categories && data["category"] && data["status"] != "retry"
         case data["status"]
         when "merge"
-          post_review_body(task, data["body"], outcome, kind: "review-ok")
+          body = data["body"]
+          body = "#{body}\n\n#{checks["exception"]}" if failed
+          post_review_body(task, body, outcome, kind: "review-ok")
           task.last_review_signature = refreshed_review_signature(task, fallback: initial_signature)
         when "changes_requested"
           post_review_body(task, data.fetch("body"), outcome, kind: "changes-requested")
@@ -480,6 +514,7 @@ module Ghwatch
         data = outcome.data
         case data["status"]
         when "passed"
+          task.metadata["passed_test"] = {"head" => pull_request["headRefOid"], "answer" => task.metadata["human_answer"], "summary" => data["body"]}
           post_review_body(task, data["body"], outcome, kind: "review-ok")
           task.last_review_signature = refreshed_review_signature(task, fallback: @github.review_signature(pull_request))
         when "problem", "changes_requested"

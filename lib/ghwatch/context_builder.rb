@@ -81,6 +81,7 @@ module Ghwatch
         specifications. Inspect the current PR diff, CI/check state, review discussion, and the
         related issue when present. Compare the change with current main where useful.
         #{human_answer(task)}
+        #{verification(task, pull_request)}
         ghwatch prepared the review workspace at PR commit #{pull_request["headRefOid"]}: the task
         worktree, shared with the worker, or a separate detached one for a PR ghwatch only reviews.
         Build and run the project's tests and verification tools in this workspace. Generated
@@ -191,6 +192,7 @@ module Ghwatch
         The implementation phase is over or the pull request has merged. Verify whether the
         related issue is actually resolved and whether any promised human verification is still
         outstanding. Do not edit source code.
+        #{verification(task, pull_request)}
         #{human_answer(task)}
         Related issue: #{task.issue_number || "none"}
         Pull request: #{task.pr_number || "none"}
@@ -339,8 +341,17 @@ module Ghwatch
         "the build again and returning the request with the new run in test_build_runs."
     end
 
-    # GitHub payloads carry many URLs, ids, reactions and diff hunks that agents
-    # don't need; keep only what describes the discussion so prompts stay small.
+    def verification(task, pr)
+      checks = task.metadata["final_checks"]
+      checks = nil unless checks && checks["head"] == pr["headRefOid"]
+      <<~TEXT
+        Final workflow for this commit (separate from PR checks):
+        #{JSON.generate(checks)}
+        Previous human verification:
+        #{JSON.generate(task.metadata["passed_test"])}
+      TEXT
+    end
+
     # Results from before the reviewer owned human testing may still carry one.
     def proposed_human_test(task)
       request = task.metadata["human_test_request"]

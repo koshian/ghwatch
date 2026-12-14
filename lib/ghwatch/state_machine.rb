@@ -119,6 +119,7 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "reviewer" => {
+        "rerunning" => rule("ready_to_merge", :retry_after_checks),
         "branch_updated" => rule(nil, :run_now),
         "merge" => rule("ready_to_merge", :run_now),
         "split" => rule("splitting", :hold_for_split, :run_now),
@@ -150,6 +151,7 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "merge" => {
+        "final_failed" => rule("waiting_for_review", :reset_review, :run_now),
         "pr_changed" => rule("waiting_for_review", :run_now),
         "pending" => rule(nil, :retry_after_checks),
         "manual" => rule(nil, :retry_later),
@@ -206,6 +208,8 @@ module Ghwatch
       ["test_judge", "incomplete"] => "Part of the request is unanswered; ask for that part only",
       ["test_judge", "delegated"] => "The person asked ghwatch to do the check itself; the reviewer does it, with their reply",
       ["test_judge", "pr_changed"] => "The head is not the one the person tested; ghwatch checks this before the judge runs",
+      ["reviewer", "rerunning"] => "The reviewer requested a rerun of transient final check failures",
+      ["merge", "final_failed"] => "The final workflow failed and needs review",
       ["merge", "pr_changed"] => "The PR changed after the review",
       ["merge", "pending"] => "Checks still running, the final checks (`final_checks_workflow`) started or running, " \
         "jobs no runner took run again, or GitHub has not computed mergeability",
@@ -298,6 +302,9 @@ module Ghwatch
       ["reply", "A person replied after the question (PR or issue)", {
         wait_work: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now),
         wait_final: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now)
+      }],
+      ["final_evidence", "Reassess an earlier test request with final CI results", {
+        wait_final: rule("finalizing", :run_now)
       }],
       ["activity", "New comment or review by a person", {
         worker: rule(nil, :run_now),

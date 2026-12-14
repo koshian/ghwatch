@@ -781,9 +781,19 @@ hours) is not a failure of the PR: ghwatch runs it again, waiting 15 minutes, th
 Checks too slow or scarce to run on every push can be left to the end. Have the PR's own runs
 check one platform, give the full workflow a `workflow_dispatch` trigger, and set
 `github.final_checks_workflow = "ci.yml"`: once a PR is approved and its own checks pass,
-ghwatch starts that workflow on its head and merges only when those checks pass too. A failure
-there goes back to the worker as any failed check does. A new head gets its own run. On a fork's
-branch, where it cannot be started, ghwatch says so on the PR and leaves the merge to a person.
+ghwatch starts that workflow on the approved head. The newest dispatch for this commit
+must finish before merge. A failure returns to review with job results and log links.
+The reviewer requests changes for a regression, asks ghwatch to rerun transient failures,
+or supplies a public justification for accepting an unrelated or pre-existing failure.
+That exception expires on a new head, dispatch, attempt or changed job result.
+A fork's branch still needs a manual merge.
+
+The finalizer refreshes these results after merge and sees earlier human test results.
+A failed workflow can still contain a successful job that resolves the issue.
+Reviewers and finalizers must describe the manual observation, why automation cannot
+supply it and what has already been verified before requesting a human test.
+On upgrade ghwatch reassesses existing post-merge test waits with a recorded dispatch
+once, keeping the original request if human verification is still needed.
 
 ## Default project configuration
 

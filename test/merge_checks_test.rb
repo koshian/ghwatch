@@ -46,6 +46,13 @@ class MergeChecksTest < Minitest::Test
 
     def update_pull_request_branch(number, expected_head:) = updates << expected_head
 
+    def workflow_jobs(id)
+      [{"name" => "macOS ARM64", "conclusion" => "success", "html_url" => "https://example.com/mac"},
+        {"name" => "Windows ARM64", "conclusion" => "failure"}]
+    end
+
+    def rerun_final_checks(id) = @reruns << id
+
     def dispatched_runs(workflow, head_sha:) = (@runs || {}).fetch(head_sha, [])
 
     def own_branch?(pr) = @own != false
@@ -175,6 +182,87 @@ class MergeChecksTest < Minitest::Test
     assert_includes @human.asked.first, "found no runner for macOS"
   end
 
+  def failed_workflow
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    run = {"id" => 42, "run_attempt" => 1, "status" => "completed", "conclusion" => "failure"}
+    @github.runs = {"h1" => [run.merge("id" => 41, "conclusion" => "success"), run]}
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+    run
+  end
+
+  def test_a_waiver_requires_evidence_and_expires_on_rerun
+    run = failed_workflow
+    outcome = OpenStruct.new(data: {"status" => "merge", "body" => "Reviewed"}, signature: "reviewer")
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_equal "waiting_for_review", @task.state
+    outcome.data["final_checks_exception"] = "Windows also fails on master"
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_equal "ready_to_merge", @task.state
+    assert_nil @reviewer.send(:final_checks, @task, @github.pr)
+    builder = Ghwatch::ContextBuilder.new(config: OpenStruct.new)
+    context = builder.finalizer(task: @task, issue: @github.issue(4), pull_request: @github.pr)
+    assert_includes context, "Windows also fails on master"
+    assert_includes context, "https://example.com/mac"
+    run["run_attempt"] = 2
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+    refute @task.metadata["final_checks"].key?("exception")
+  end
+
+  def test_dispatched_failure_in_pr_rollup_still_goes_to_review
+    failed_workflow
+    @task.state = "ready_to_merge"
+    @task.last_review_signature = "review"
+    failed = checks("FAILURE").first.merge("detailsUrl" => "https://github.com/o/r/actions/runs/42/job/77")
+    @github.pr["statusCheckRollup"] << failed
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+    assert_empty @github.reruns
+    assert_equal 3, @github.pr["statusCheckRollup"].size
+  end
+
+  def test_transient_failure_reruns_only_the_selected_run
+    failed_workflow
+    outcome = OpenStruct.new(data: {"status" => "rerun_final_checks"})
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_equal [42], @github.reruns
+    assert_equal "ready_to_merge", @task.state
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state
+  end
+
+  def test_old_finalizer_wait_is_reassessed_without_reposting
+    config = @reviewer.instance_variable_get(:@config)
+    config.final_checks_workflow = "ci.yml"
+    @github.pr.merge!("state" => "MERGED", "mergedAt" => "now")
+    @task.state = "waiting_for_human_test"
+    @task.human_marker = "old"
+    @task.metadata.merge!("resume_state" => "finalizing", "final_checks" => {"at" => 1, "head" => "h1"})
+    snapshot = Ghwatch::TaskSnapshot.capture(task: @task, github: @github)
+    observer = Ghwatch::Observer.new(github: @github, config: config)
+    @reviewer.send(:machine).react(@task, observer.events(@task, snapshot))
+    assert_equal "finalizing", @task.state
+    action = Ghwatch::Actions::Finalizer.new(project: nil, config: config, state: nil, github: @github,
+      worktrees: nil, roles: nil, context_builder: nil, human_channel: @human)
+    outcome = OpenStruct.new(data: {"status" => "waiting_for_human_test", "comment" => "Please retry"})
+    action.send(:apply_result, @task, snapshot, outcome)
+    assert_empty @human.asked
+    assert_equal "old", @task.human_marker
+    refute observer.events(@task, snapshot).key?("final_evidence")
+  end
+
+  def test_manual_requests_require_a_task_automation_limit_and_results
+    data = {"status" => "waiting_for_human_test", "human_task" => "Check contrast", "automation_limit" => "Needs actual display", "verified" => "CI passed"}
+    %w[reviewer deep_reviewer finalizer].each do |role|
+      Ghwatch::Result.validate_human_test(role, data)
+      %w[human_task automation_limit verified].each do |field|
+        assert_raises(Ghwatch::Result::ProtocolError) { Ghwatch::Result.validate_human_test(role, data.merge(field => " ")) }
+      end
+    end
+  end
+
   def test_the_final_checks_start_once_on_the_approved_head_and_are_waited_for
     @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
     @github.pr["headRefName"] = "ghwatch/issue-4"
@@ -186,12 +274,12 @@ class MergeChecksTest < Minitest::Test
     @reviewer.attempt_merge(@task)
     assert_equal 1, @github.dispatches.size, "not started again while GitHub has not listed the run"
 
-    @github.runs = {"h1" => [{"status" => "in_progress"}]}
+    @github.runs = {"h1" => [{"id" => 42, "run_attempt" => 1, "status" => "in_progress"}]}
     @reviewer.attempt_merge(@task)
     assert_equal 1, @github.dispatches.size
     assert_equal "ready_to_merge", @task.state
 
-    @github.runs = {"h1" => [{"status" => "completed", "conclusion" => "success"}]}
+    @github.runs = {"h1" => [{"id" => 42, "run_attempt" => 1, "status" => "completed", "conclusion" => "success"}]}
     assert_nil @reviewer.send(:final_checks, @task, @github.pr), "done: the head's checks decide"
 
     @github.pr["headRefOid"] = "h2"
