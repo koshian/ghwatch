@@ -18,7 +18,7 @@ module Ghwatch
       pr.merge("statusCheckRollup" => ordinary)
     end
 
-    # Reruns keep the run id. Only carry a waiver across identical results.
+    # Reruns keep the run id. Only carry a rerun timestamp across identical results.
     def refresh(task, head)
       previous = task.metadata["final_checks"]
       if previous && (previous["head"] != head || previous["workflow"] && previous["workflow"] != @workflow)
@@ -39,7 +39,7 @@ module Ghwatch
       if result["status"] == "completed"
         result["jobs"] = @github.workflow_jobs(result["run_id"])
         if previous && previous.except("exception", "rerun_at") == result
-          result.merge!(previous.slice("exception", "rerun_at"))
+          result.merge!(previous.slice("rerun_at"))
         end
       end
       task.metadata["final_checks"] = result

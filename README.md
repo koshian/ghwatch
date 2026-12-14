@@ -175,16 +175,16 @@ so on the PR and waits. When a person closes it, the task ends instead of openin
 and a note on the Issue lets triage judge what is left.
 
 Open PRs that ghwatch works on carry a label from the same set: `implementing` (draft),
-`changes-requested` (the worker is reworking it), `waiting-for-review`, `waiting-for-test-build`,
+`changes-requested` (the worker is reworking it), `waiting-for-review`, `waiting-for-test-build`, `waiting-for-dependency`,
 `ready-to-merge`,
 `waiting-for-human-input` and `waiting-for-human-test`. PRs without a source Issue are
 labelled too. When the PR merges or closes, or the task moves to another PR, its labels are
 removed. Questions ghwatch asks on a PR mention `github.human_mentions`, or the repository
 owner when that list is empty and the owner is a person, since nobody else is notified.
 
-A task waiting for a person, or for its merge, goes back to the worker when the PR's
-required checks fail (once per PR head), with the failed check names as the reason; the
-pending question is dropped, since it is asked again after the rework if still needed.
+Required check failures return to review for diagnosis. Only a regression attributed
+to the PR counts as CI rework. On upgrade, a task that reached the rework limit
+solely because of an unclassified failure resumes review with earlier rounds intact.
 
 Labels are synchronized on task saves and each poll, including existing waiting tasks
 after restart. A poll reads the open Issues and the open PRs updated on GitHub since the
@@ -783,9 +783,17 @@ check one platform, give the full workflow a `workflow_dispatch` trigger, and se
 `github.final_checks_workflow = "ci.yml"`: once a PR is approved and its own checks pass,
 ghwatch starts that workflow on the approved head. The newest dispatch for this commit
 must finish before merge. A failure returns to review with job results and log links.
-The reviewer requests changes for a regression, asks ghwatch to rerun transient failures,
-or supplies a public justification for accepting an unrelated or pre-existing failure.
-That exception expires on a new head, dispatch, attempt or changed job result.
+The same policy applies to ordinary and final checks. The reviewer requests changes
+for a regression, requests a rerun for a transient failure, or investigates again if
+the cause is unclear. A failed check cannot be waived by a review comment.
+
+For an existing defect or unrelated dependency advisory blocking an otherwise approved PR,
+the reviewer identifies an open issue or supplies one to file when `file_found_issues`
+is enabled. ghwatch checks for a matching title and refuses circular dependencies.
+The PR stays in `waiting_for_dependency` without occupying a worker. After closure,
+ghwatch updates the branch when allowed and checks CI on the new head, or reruns
+failed checks if the head is unchanged. A changed patch or review discussion requires
+fresh review. Closing the dependency as not planned also returns it to review.
 A fork's branch still needs a manual merge.
 
 When a worker opens a draft for an issue, ghwatch keeps it in draft during

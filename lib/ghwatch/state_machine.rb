@@ -26,6 +26,7 @@ module Ghwatch
       splitting: "`splitting`",
       worker: "Worker states",
       review: "`waiting_for_review`",
+      dependency: "`waiting_for_dependency`",
       build: "`waiting_for_test_build`",
       checking: "`checking_test_result`",
       merge: "`ready_to_merge`",
@@ -84,6 +85,8 @@ module Ghwatch
       abandon_pr: "close the PR, delete the branch and worktrees",
       hand_off: "leave the PR and its branch to them",
       rework_conflict: "rework: conflict",
+      review_checks: "send failed checks to review",
+      undo_ci_escalation: "discard the unclassified CI escalation",
       rework_failed_checks: "rework: failed checks",
       rework_review: "rework: the latest review",
       count_rework: "count a rework round",
@@ -121,6 +124,8 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "reviewer" => {
+        "waiting_for_dependency" => rule("waiting_for_dependency", :retry_later),
+        "ci_regression" => rule(:rework_or_escalate, :rework_failed_checks, :count_rework, :reset_review, :run_now),
         "draft_wait" => rule(nil, :retry_later),
         "draft_ready" => rule("waiting_for_review", :reset_review, :run_now),
         "rerunning" => rule("ready_to_merge", :retry_after_checks),
@@ -139,6 +144,12 @@ module Ghwatch
         "pr_changed" => rule(nil, :retry_later),
         "failed" => rule(nil, :retry_later)
       },
+      "dependency" => {
+        "pending" => rule(nil, :retry_later),
+        "updating" => rule(nil, :retry_after_checks),
+        "resolved" => rule("ready_to_merge", :retry_after_checks),
+        "changed" => rule("waiting_for_review", :reset_review, :run_now)
+      },
       "test_build" => {
         "ready" => rule("waiting_for_human_test", :start_wait, resume: "checking_test_result"),
         "failed" => rule("waiting_for_review", :reset_review, :run_now)
@@ -155,7 +166,7 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "merge" => {
-        "final_failed" => rule("waiting_for_review", :reset_review, :run_now),
+        "ci_failed" => rule("waiting_for_review", :reset_review, :run_now),
         "pr_changed" => rule("waiting_for_review", :run_now),
         "pending" => rule(nil, :retry_after_checks),
         "manual" => rule(nil, :retry_later),
@@ -214,16 +225,20 @@ module Ghwatch
       ["test_judge", "incomplete"] => "Part of the request is unanswered; ask for that part only",
       ["test_judge", "delegated"] => "The person asked ghwatch to do the check itself; the reviewer does it, with their reply",
       ["test_judge", "pr_changed"] => "The head is not the one the person tested; ghwatch checks this before the judge runs",
-      ["reviewer", "rerunning"] => "The reviewer requested a rerun of transient final check failures",
-      ["merge", "final_failed"] => "The final workflow failed and needs review",
+      ["reviewer", "ci_regression"] => "The reviewer linked the failed checks to this change",
+      ["reviewer", "waiting_for_dependency"] => "The PR is approved but CI needs a separate issue fixed",
+      ["dependency", "resolved"] => "The issue closed and the change is still approved. Check CI again",
+      ["dependency", "updating"] => "Wait for the base branch update",
+      ["dependency", "changed"] => "The PR or the basis for approval changed",
+      ["reviewer", "rerunning"] => "The reviewer requested a rerun of transient CI failures",
+      ["merge", "ci_failed"] => "Failed checks need review",
       ["merge", "pr_changed"] => "The PR changed after the review",
       ["merge", "pending"] => "Checks still running, the final checks (`final_checks_workflow`) started or running, " \
         "jobs no runner took run again, or GitHub has not computed mergeability",
       ["merge", "manual"] => "`auto_merge` is off, or the final checks cannot be started on a fork's branch; wait for a person",
       ["merge", "no_merge"] => "The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it",
       ["merge", "refused"] => "GitHub refused the merge; ask on the PR with the reason",
-      ["merge", "checks_failed"] => "Checks failed again after ghwatch reran them once for this head, or no runner took " \
-        "a job in 5 tries; ask on the PR",
+      ["merge", "checks_failed"] => "A runner or workflow could not be started after retries",
       ["finalizer", "not_merged"] => "The PR is not merged after all",
       ["finalizer", "not_resolved"] => "The merge did not resolve the issue; triage judges it again and new work starts with a new PR",
       ["finalizer", "no_issue"] => "A task without an issue has nothing to finish"
@@ -237,6 +252,7 @@ module Ghwatch
         worker: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
         review: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
         checking: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
+        dependency: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
         build: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
         merge: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now),
         wait_work: rule(:finalizing_or_done, :clear_wait, :reset_rounds, :cleanup_review, :run_now)
@@ -246,6 +262,7 @@ module Ghwatch
         worker: rule("done", :clear_wait, :abandon_pr),
         review: rule("done", :clear_wait, :abandon_pr),
         checking: rule("done", :clear_wait, :abandon_pr),
+        dependency: rule("done", :clear_wait, :abandon_pr),
         build: rule("done", :clear_wait, :abandon_pr),
         merge: rule("done", :clear_wait, :abandon_pr),
         wait_work: rule("done", :clear_wait, :abandon_pr),
@@ -257,6 +274,7 @@ module Ghwatch
         worker: rule("done", :clear_wait, :hand_off, :cleanup),
         review: rule("done", :clear_wait, :hand_off, :cleanup),
         checking: rule("done", :clear_wait, :hand_off, :cleanup),
+        dependency: rule("done", :clear_wait, :hand_off, :cleanup),
         build: rule("done", :clear_wait, :hand_off, :cleanup),
         merge: rule("done", :clear_wait, :hand_off, :cleanup),
         wait_work: rule("done", :clear_wait, :hand_off, :cleanup),
@@ -267,6 +285,7 @@ module Ghwatch
         worker: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         review: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         checking: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
+        dependency: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         build: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         merge: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         wait_work: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now)
@@ -274,6 +293,7 @@ module Ghwatch
       ["pr_missing", "PR not found", {
         review: rule(:continuing_or_keep, :retry_later),
         checking: rule(:continuing_or_keep, :retry_later),
+        dependency: rule(:continuing_or_keep, :retry_later),
         build: rule(:continuing_or_keep, :retry_later),
         merge: rule(:continuing_or_keep, :retry_later),
         wait_work: rule(:continuing_or_keep, :clear_wait, :retry_later),
@@ -287,15 +307,14 @@ module Ghwatch
         worker: rule(nil, :run_now, guard: :new),
         review: rule("changes_requested", :rework_conflict, :reset_review, :run_now, guard: :worker_may_push),
         checking: rule("changes_requested", :rework_conflict, :reset_review, :run_now, guard: :worker_may_push),
+        dependency: rule("changes_requested", :rework_conflict, :reset_review, :run_now, guard: :worker_may_push),
         build: rule("changes_requested", :rework_conflict, :reset_review, :run_now, guard: :worker_may_push),
         merge: rule("changes_requested", :rework_conflict, :reset_review, :run_now, guard: :worker_may_push)
       }],
       ["checks_failed", "Required checks failed", {
         worker: rule(nil, :run_now, guard: :new),
-        merge: rule(:rework_or_escalate, :rework_failed_checks, :count_rework, :reset_review, :run_now,
-          guard: [:new_head, :worker_may_push]),
-        wait_work: rule(:rework_or_escalate, :clear_wait, :rework_failed_checks, :count_rework, :reset_review, :run_now,
-          guard: [:new_head, :worker_may_push])
+        merge: rule("waiting_for_review", :review_checks, :run_now, guard: :new_head),
+        wait_work: rule("waiting_for_review", :clear_wait, :review_checks, :run_now, guard: :new_head)
       }],
       ["pushed", "Someone pushed to the PR", {
         worker: rule(nil, :run_now),
@@ -308,6 +327,9 @@ module Ghwatch
       ["reply", "A person replied after the question (PR or issue)", {
         wait_work: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now),
         wait_final: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now)
+      }],
+      ["old_ci_wait", "Reclassify an earlier escalation for failed checks", {
+        wait_work: rule("waiting_for_review", :clear_wait, :undo_ci_escalation, :run_now)
       }],
       ["draft_refused", "Resume review after a draft blocked an earlier merge", {
         wait_work: rule("waiting_for_review", :clear_wait, :reset_review, :recover_draft, :run_now)
@@ -337,6 +359,7 @@ module Ghwatch
       when Task::SPLITTING then :splitting
       when *WORKER_STATES then :worker
       when "waiting_for_review" then :review
+      when "waiting_for_dependency" then :dependency
       when "waiting_for_test_build" then :build
       when "checking_test_result" then :checking
       when "ready_to_merge" then :merge
@@ -521,6 +544,7 @@ module Ghwatch
       end
 
       rule.effects.each { |effect| perform(effect, task, context.merge(resume: resume)) }
+      task.metadata.delete("ci_dependency") if previous == "waiting_for_dependency" && target && target != previous
       if target && target != task.state
         task.state = target
         task.metadata["state_since"] = Time.now.to_i
@@ -609,6 +633,13 @@ module Ghwatch
       # The review on the PR says what to change; an older reason (a conflict
       # long resolved) must not linger.
       when :rework_review then task.metadata.delete("rework_reason")
+      when :review_checks
+        task.metadata["failed_checks_head"] = context[:head]
+        task.metadata.delete("commented_review")
+      when :undo_ci_escalation
+        task.metadata["rework_history"]&.pop
+        task.metadata.delete("rework_reason")
+        task.metadata.delete("commented_review")
       when :rework_failed_checks
         task.metadata["failed_checks_head"] = context[:head]
         task.metadata["rework_reason"] = "Required CI checks failed on #{context[:head]}: #{Array(context[:failed]).join(", ")}. " \

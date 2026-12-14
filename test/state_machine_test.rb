@@ -46,6 +46,7 @@ class StateMachineTest < Minitest::Test
     worker: "changes_requested",
     review: "waiting_for_review",
     checking: "checking_test_result",
+    dependency: "waiting_for_dependency",
     build: "waiting_for_test_build",
     merge: "ready_to_merge",
     wait_work: "waiting_for_human_input",
@@ -56,21 +57,22 @@ class StateMachineTest < Minitest::Test
   # Next state for a task with an issue; nil = no reaction. "same" = the
   # state does not change but the rule applies.
   REACTIONS = {
-    "pr_merged" => {worker: "finalizing", review: "finalizing", checking: "finalizing", build: "finalizing", merge: "finalizing", wait_work: "finalizing"},
-    "issue_closed" => {splitting: "done", worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
+    "pr_merged" => {worker: "finalizing", review: "finalizing", checking: "finalizing", dependency: "finalizing", build: "finalizing", merge: "finalizing", wait_work: "finalizing"},
+    "issue_closed" => {splitting: "done", worker: "done", review: "done", checking: "done", dependency: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
                        finalizing: "done"},
-    "handed_off" => {splitting: "done", worker: "done", review: "done", checking: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
+    "handed_off" => {splitting: "done", worker: "done", review: "done", checking: "done", dependency: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
                      finalizing: "done"},
-    "pr_closed" => {worker: "implementing", review: "implementing", checking: "implementing", build: "implementing", merge: "implementing",
+    "pr_closed" => {worker: "implementing", review: "implementing", checking: "implementing", dependency: "implementing", build: "implementing", merge: "implementing",
                     wait_work: "implementing"},
-    "pr_missing" => {review: "continuing", checking: "continuing", build: "continuing", merge: "continuing", wait_work: "continuing",
+    "pr_missing" => {review: "continuing", checking: "continuing", dependency: "continuing", build: "continuing", merge: "continuing", wait_work: "continuing",
                      finalizing: "continuing"},
     "pr_found" => {worker: "waiting_for_review", wait_work: "same"},
-    "conflict" => {worker: "same", review: "changes_requested", checking: "changes_requested", build: "changes_requested", merge: "changes_requested"},
-    "checks_failed" => {worker: "same", merge: "changes_requested", wait_work: "changes_requested"},
+    "conflict" => {worker: "same", review: "changes_requested", checking: "changes_requested", dependency: "changes_requested", build: "changes_requested", merge: "changes_requested"},
+    "checks_failed" => {worker: "same", merge: "waiting_for_review", wait_work: "waiting_for_review"},
     "pushed" => {worker: "same", review: "same", checking: "waiting_for_review", build: "waiting_for_review", merge: "waiting_for_review",
                  wait_work: "waiting_for_review"},
     "reply" => {wait_work: "waiting_for_review", wait_final: "finalizing"},
+    "old_ci_wait" => {wait_work: "waiting_for_review"},
     "draft_refused" => {wait_work: "waiting_for_review"},
     "diagnostic_request" => {wait_work: "waiting_for_review"},
     "final_evidence" => {wait_final: "finalizing"},
@@ -91,6 +93,7 @@ class StateMachineTest < Minitest::Test
       "handoff_failed" => "waiting_for_human_input", "failed" => "same", "needs_split" => "splitting"
     },
     "reviewer" => {
+      "waiting_for_dependency" => "waiting_for_dependency", "ci_regression" => "changes_requested",
       "draft_wait" => "same",
       "draft_ready" => "waiting_for_review",
       "rerunning" => "ready_to_merge",
@@ -99,6 +102,7 @@ class StateMachineTest < Minitest::Test
       "waiting_for_human_input" => "waiting_for_human_input", "waiting_for_human_test" => "waiting_for_human_test",
       "test_build" => "waiting_for_test_build", "comment" => "same", "retry" => "same", "already_reviewed" => "same", "pr_changed" => "same", "failed" => "same"
     },
+    "dependency" => {"pending" => "same", "updating" => "same", "resolved" => "ready_to_merge", "changed" => "waiting_for_review"},
     "test_build" => {"ready" => "waiting_for_human_test", "failed" => "waiting_for_review"},
     "test_judge" => {
       "passed" => "ready_to_merge", "problem" => "changes_requested", "changes_requested" => "changes_requested", "incomplete" => "waiting_for_human_test",
@@ -107,7 +111,7 @@ class StateMachineTest < Minitest::Test
       "pr_changed" => "waiting_for_review", "retry" => "same", "failed" => "same"
     },
     "merge" => {
-      "final_failed" => "waiting_for_review",
+      "ci_failed" => "waiting_for_review",
       "pr_changed" => "waiting_for_review", "pending" => "same", "manual" => "same", "no_merge" => "same",
       "refused" => "waiting_for_human_input", "checks_failed" => "waiting_for_human_input",
       "merged" => "finalizing"
@@ -119,7 +123,7 @@ class StateMachineTest < Minitest::Test
     }
   }.freeze
 
-  RESULT_FROM = {"splitter" => "splitting", "worker" => "implementing", "reviewer" => "waiting_for_review",
+  RESULT_FROM = {"dependency" => "waiting_for_dependency", "splitter" => "splitting", "worker" => "implementing", "reviewer" => "waiting_for_review",
                  "test_judge" => "checking_test_result", "test_build" => "waiting_for_test_build", "merge" => "ready_to_merge", "finalizer" => "finalizing"}.freeze
 
   def setup
@@ -278,8 +282,8 @@ class StateMachineTest < Minitest::Test
       "a conflict is the author's to resolve; a later event still applies"
     assert_equal "waiting_for_review", task.state
     task.state = "ready_to_merge"
-    assert_nil @machine.react(task, {"checks_failed" => {head: "h3", failed: ["CI"]}})
-    assert_equal "ready_to_merge", task.state
+    assert_equal "checks_failed", @machine.react(task, {"checks_failed" => {head: "h3", failed: ["CI"]}})
+    assert_equal "waiting_for_review", task.state
 
     task.state = "waiting_for_human_input"
     task.human_marker = "m"
@@ -325,8 +329,8 @@ class StateMachineTest < Minitest::Test
 
     task = task_in(:merge)
     @machine.react(task, {"checks_failed" => {head: "h", failed: ["macOS"]}})
-    assert_equal "changes_requested", task.state
-    assert_includes task.metadata["rework_reason"], "macOS"
+    assert_equal "waiting_for_review", task.state
+    refute task.metadata.key?("rework_rounds")
     task.state = "ready_to_merge"
     assert_nil @machine.react(task, {"checks_failed" => {head: "h", failed: ["macOS"]}}), "once per head"
   end
@@ -372,6 +376,8 @@ class StateMachineTest < Minitest::Test
     assert_equal "changes_requested", task.state, "a conflict is not a round"
     task.state = "ready_to_merge"
     @machine.react(task, {"checks_failed" => {head: "h9", failed: ["CI"]}})
+    assert_equal "waiting_for_review", task.state
+    @machine.apply_result(task, "reviewer", "ci_regression", head: "h9", failed: ["CI"])
     assert_equal "waiting_for_human_input", task.state
     assert_equal "changes_requested", task.metadata["resume_state"]
     assert_equal :pull_request, channel.asked.last.first

@@ -60,7 +60,11 @@ stateDiagram-v2
     waiting_for_review --> ready_to_merge: reviewer merge
     waiting_for_review --> changes_requested: reviewer changes requested / conflict
     ready_to_merge --> waiting_for_review: PR changed after review
-    ready_to_merge --> changes_requested: conflict / required checks failed
+    ready_to_merge --> changes_requested: conflict
+    ready_to_merge --> waiting_for_review: required checks failed
+    waiting_for_review --> waiting_for_dependency: existing issue blocks CI
+    waiting_for_dependency --> ready_to_merge: dependency resolved, verify CI
+    waiting_for_dependency --> waiting_for_review: changed patch or discussion
     ready_to_merge --> finalizing: merged
 
     implementing --> waiting_for_human_input: worker asks
@@ -77,8 +81,8 @@ stateDiagram-v2
     checking_test_result --> changes_requested: problem reported / conflict
     checking_test_result --> waiting_for_human_test: answer incomplete
     checking_test_result --> waiting_for_review: PR changed since the test
-    waiting_for_human_input --> changes_requested: checks failed
-    waiting_for_human_test --> changes_requested: checks failed
+    waiting_for_human_input --> waiting_for_review: checks failed
+    waiting_for_human_test --> waiting_for_review: checks failed
 
     waiting_for_review --> finalizing: merged
     checking_test_result --> finalizing: merged
@@ -159,7 +163,7 @@ stateDiagram-v2
     checking --> merge: test passed
     checking --> wait_work: answer incomplete
     wait_work --> work: worker asked and a reply came
-    wait_work --> changes_requested: failed checks
+    wait_work --> review: failed checks
     final --> wait_final: finalizer asks or requests a test
     wait_final --> final: reply on PR or issue
 ```
@@ -170,7 +174,7 @@ Events that apply to whole groups of states. Each box stands for the states list
 
 ```mermaid
 stateDiagram-v2
-    state "PR open<br/>(worker states, waiting_for_review, checking_test_result,<br/>ready_to_merge, wait from work)" as open
+    state "PR open<br/>(worker states, waiting_for_review, checking_test_result,<br/>waiting_for_dependency, ready_to_merge, wait from work)" as open
     state "After merge<br/>(finalizing, wait from the finalizer)" as after
     open --> after: PR merged
     open --> implementing: PR closed unmerged (no issue - done)
@@ -230,9 +234,11 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
+| `waiting_for_dependency` | `waiting_for_dependency`; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is approved but CI needs a separate issue fixed |
+| `ci_regression` | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now | The reviewer linked the failed checks to this change |
 | `draft_wait` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Leave this draft for its author to mark ready |
 | `draft_ready` | `waiting_for_review`; forget the last review; run now | The worker's draft is ready. Refresh the PR before review |
-| `rerunning` | `ready_to_merge`; retry after `checks_poll_interval` | The reviewer requested a rerun of transient final check failures |
+| `rerunning` | `ready_to_merge`; retry after `checks_poll_interval` | The reviewer requested a rerun of transient CI failures |
 | `branch_updated` | unchanged; run now | The PR was behind its base and was updated; review the new head |
 | `merge` | `ready_to_merge`; run now | Approved; with `auto_merge` off a person merges |
 | `split` | `splitting`; remember where the work was; run now | The PR is a good part of an issue too large for one PR; the splitter decides what it keeps |
@@ -247,6 +253,15 @@ the first one with a rule for the task's group is applied.
 | `already_reviewed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Nothing changed since the last review of this head |
 | `pr_changed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR changed during the review |
 | `failed` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
+
+**dependency**
+
+| Result | Next state and effects | Notes |
+| --- | --- | --- |
+| `pending` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) |  |
+| `updating` | unchanged; retry after `checks_poll_interval` | Wait for the base branch update |
+| `resolved` | `ready_to_merge`; retry after `checks_poll_interval` | The issue closed and the change is still approved. Check CI again |
+| `changed` | `waiting_for_review`; forget the last review; run now | The PR or the basis for approval changed |
 
 **test_build**
 
@@ -273,13 +288,13 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
-| `final_failed` | `waiting_for_review`; forget the last review; run now | The final workflow failed and needs review |
+| `ci_failed` | `waiting_for_review`; forget the last review; run now | Failed checks need review |
 | `pr_changed` | `waiting_for_review`; run now | The PR changed after the review |
 | `pending` | unchanged; retry after `checks_poll_interval` | Checks still running, the final checks (`final_checks_workflow`) started or running, jobs no runner took run again, or GitHub has not computed mergeability |
 | `manual` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | `auto_merge` is off, or the final checks cannot be started on a fork's branch; wait for a person |
 | `no_merge` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is labelled `ghwatch:no-merge`; say so once and wait for a person to close it |
 | `refused` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | GitHub refused the merge; ask on the PR with the reason |
-| `checks_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | Checks failed again after ghwatch reran them once for this head, or no runner took a job in 5 tries; ask on the PR |
+| `checks_failed` | `waiting_for_human_input`; resumes `waiting_for_review`; start waiting | A runner or workflow could not be started after retries |
 | `merged` | `finalizing` (no issue: `done`); remove the review workspace; run now |  |
 
 **finalizer**
@@ -297,22 +312,23 @@ the first one with a rule for the task's group is applied.
 
 ### Reactions
 
-| Event | `splitting` | Worker states | `waiting_for_review` | `waiting_for_test_build` | `checking_test_result` | `ready_to_merge` | Wait (work) | Wait (finalizer) | `finalizing` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PR merged | — | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | — | — |
-| Issue closed by someone (tasks ghwatch started) | `done`; clear the wait; remove worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; remove worktrees | `done`; clear the wait; remove worktrees |
-| Someone else took the issue or PR (assigned to them, or labelled `ghwatch:hands-off`) | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees |
-| PR closed unmerged | — | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | — | — |
-| PR not found | — | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); clear the wait; retry after `retry_after` (when every model is out of quota, once the first comes back) | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) |
-| PR found | — | `waiting_for_review` (draft: unchanged); record the PR; run now | — | — | — | — | unchanged; record the PR | — | — |
-| Conflict with the base | — | unchanged; run now; only when newly observed | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | — | — | — |
-| Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); clear the wait; rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | — | — |
-| Someone pushed to the PR | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
-| A person replied after the question (PR or issue) | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
-| Resume review after a draft blocked an earlier merge | — | — | — | — | — | — | `waiting_for_review`; clear the wait; forget the last review; restore the reviewed draft handoff; run now | — | — |
-| Reassess a worker request to run automated tests | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
-| Reassess an earlier test request with final CI results | — | — | — | — | — | — | — | `finalizing`; run now | — |
-| New comment or review by a person | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now | — | `waiting_for_review`; run now | — | — | — |
+| Event | `splitting` | Worker states | `waiting_for_review` | `waiting_for_dependency` | `waiting_for_test_build` | `checking_test_result` | `ready_to_merge` | Wait (work) | Wait (finalizer) | `finalizing` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PR merged | — | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | `finalizing` (no issue: `done`); clear the wait; reset the rework and `continue` counts; remove the review workspace; run now | — | — |
+| Issue closed by someone (tasks ghwatch started) | `done`; clear the wait; remove worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; close the PR, delete the branch and worktrees | `done`; clear the wait; remove worktrees | `done`; clear the wait; remove worktrees |
+| Someone else took the issue or PR (assigned to them, or labelled `ghwatch:hands-off`) | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees | `done`; clear the wait; leave the PR and its branch to them; remove worktrees |
+| PR closed unmerged | — | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | `implementing` (no issue, or a `ghwatch:no-merge` PR: `done`); clear the wait; reset the rework and `continue` counts; forget the PR (tasks with an issue); remove the review workspace; for a `ghwatch:no-merge` PR: say on the issue that it closed unmerged, and remove worktrees; run now | — | — |
+| PR not found | — | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) | `continuing` (no issue: unchanged); clear the wait; retry after `retry_after` (when every model is out of quota, once the first comes back) | — | `continuing` (no issue: unchanged); retry after `retry_after` (when every model is out of quota, once the first comes back) |
+| PR found | — | `waiting_for_review` (draft: unchanged); record the PR; run now | — | — | — | — | — | unchanged; record the PR | — | — |
+| Conflict with the base | — | unchanged; run now; only when newly observed | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | — | — | — |
+| Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | — | `waiting_for_review`; send failed checks to review; run now; once per PR head | `waiting_for_review`; clear the wait; send failed checks to review; run now; once per PR head | — | — |
+| Someone pushed to the PR | — | unchanged; run now | unchanged; run now | — | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
+| A person replied after the question (PR or issue) | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
+| Reclassify an earlier escalation for failed checks | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; discard the unclassified CI escalation; run now | — | — |
+| Resume review after a draft blocked an earlier merge | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; forget the last review; restore the reviewed draft handoff; run now | — | — |
+| Reassess a worker request to run automated tests | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
+| Reassess an earlier test request with final CI results | — | — | — | — | — | — | — | — | `finalizing`; run now | — |
+| New comment or review by a person | — | unchanged; run now | unchanged; run now | — | `waiting_for_review`; run now | — | `waiting_for_review`; run now | — | — | — |
 <!-- END GENERATED -->
 
 ### Notes on reactions
@@ -385,7 +401,7 @@ person instead (on the PR, or the issue without one), and both counts are reset 
 reply, and when the PR merges or closes:
 
 - Rework rounds: a PR may go back to the worker `REWORK_LIMIT` (3) times for review changes
-  or failed checks. Conflicts do not count; they come from other PRs merging first.
+  or CI regressions attributed to the PR. Conflicts and unrelated failures do not count.
 - `continue`: a worker may report it `CONTINUE_LIMIT` (3) times in a row.
 
 Known limits: what happens while an agent runs (up to its timeout) is looked at only after

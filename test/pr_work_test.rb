@@ -96,11 +96,11 @@ class PrWorkTest < Minitest::Test
       config: OpenStruct.new(retry_after: 60, reviewer_requires_green_checks?: true), log: Ghwatch::Log.new(StringIO.new)
     )
     machine.reconcile_all
-    assert_equal "changes_requested", waiting.state
+    assert_equal "waiting_for_review", waiting.state
     assert_nil waiting.human_marker
-    assert_includes waiting.metadata["rework_reason"], "macOS ARM64"
-    assert_equal "changes_requested", merging.state
-    assert_equal "changes_requested", external.state, "the worker reworks external PRs too"
+    refute waiting.metadata.key?("rework_rounds")
+    assert_equal "waiting_for_review", merging.state
+    assert_equal "waiting_for_review", external.state
 
     # The worker could not push a fix and a person is asked again: not repeated for the same head.
     waiting.state = "waiting_for_human_input"

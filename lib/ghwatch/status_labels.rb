@@ -11,6 +11,7 @@ module Ghwatch
       "continuing" => "changes_requested",
       "changes_requested" => "changes_requested",
       "waiting_for_review" => "waiting_for_review",
+      "waiting_for_dependency" => "waiting_for_dependency",
       "waiting_for_test_build" => "waiting_for_test_build",
       "checking_test_result" => "checking_test_result",
       "ready_to_merge" => "ready_to_merge",

@@ -5,7 +5,7 @@ require "json"
 module Ghwatch
   class Task
     WORKER_STATES = %w[implementing changes_requested continuing].freeze
-    REVIEW_STATES = %w[waiting_for_review waiting_for_test_build checking_test_result ready_to_merge].freeze
+    REVIEW_STATES = %w[waiting_for_review waiting_for_dependency waiting_for_test_build checking_test_result ready_to_merge].freeze
     HUMAN_STATES = %w[waiting_for_human_input waiting_for_human_test].freeze
     # Before any work: the splitter decides how to cut a large issue.
     SPLITTING = "splitting"

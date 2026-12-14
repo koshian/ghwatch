@@ -40,6 +40,7 @@ class ReworkHistoryTest < Minitest::Test
     review("URL boundary misses a closing quote", solved: false)
     @task.state = "ready_to_merge"
     @machine.react(@task, {"checks_failed" => {head: "h2", failed: ["CI"]}})
+    @machine.apply_result(@task, "reviewer", "ci_regression", head: "h2", failed: ["CI"])
     @task.state = "changes_requested"
 
     assert_equal [
@@ -119,6 +120,7 @@ class ReworkHistoryTest < Minitest::Test
     review("saving on quit is lost when the file cannot be written", solved: true, theme: "save on quit")
     @task.state = "ready_to_merge"
     @machine.react(@task, {"checks_failed" => {head: "h2", failed: ["CI"]}})
+    @machine.apply_result(@task, "reviewer", "ci_regression", head: "h2", failed: ["CI"])
     @task.state = "waiting_for_review"
     review("closing twice skips the save", theme: "save on quit", repeats: true)
     assert_equal "waiting_for_review", @task.state, "twice in a row still goes back to the worker"

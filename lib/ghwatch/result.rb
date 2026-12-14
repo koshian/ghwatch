@@ -296,10 +296,17 @@ module Ghwatch
       deep_option = (role.to_s == "reviewer") ? "|deep_review" : ""
       <<~TEXT
         #{HUMAN_TEST}
-        For a failed final workflow inspect the failed jobs and logs. Use changes_requested
-        for a regression, rerun_final_checks for a transient failure, or merge only for
-        demonstrably unrelated or pre-existing failures. In that case include a
-        final_checks_exception string with evidence and job links for publication.
+        Classify failed PR checks and final workflow jobs together. Inspect job logs,
+        compare the base and PR changes, and finish the full review. Never waive a failure.
+        - For a regression caused by this PR use changes_requested with ci_cause
+          "regression" and evidence. For a separate code defect use "code_review".
+        - If otherwise approved and failures are transient use rerun_checks.
+        - If otherwise approved and blocked by an existing defect or dependency advisory
+          use waiting_for_dependency. Search for an open issue first. Supply dependency
+          as {"number":123} or {"title":"...","body":"..."} for ghwatch to file.
+          Include evidence and links in body. Never depend on this PR's own issue.
+        - If uncertain investigate further and use retry, explaining what remains.
+        Never return merge while required checks are failing.
         This is a review role. You may build and run verification in the prepared workspace,
         creating build outputs, logs and screenshots, and you may start CI or test-build
         workflows for the PR commit. Do not edit source, create commits, push branches,
@@ -309,8 +316,8 @@ module Ghwatch
 
         #{START_MARKER}
         {
-          "status": "merge|rerun_final_checks|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
-          "final_checks_exception": "",
+          "status": "merge|rerun_checks|waiting_for_dependency|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
+          "ci_cause": "regression|code_review for changes_requested",
           "body": "human-facing review in the form the role instructions describe",
           "reporter_message": "for waiting_for_human_test with a related issue: the request to the reporter",
           "human_check": "for waiting_for_human_test: screenshots or run",
@@ -411,7 +418,7 @@ module Ghwatch
         not authorize merge; the same head is not reviewed again until something changes.
         Do not wait for CI and do not return comment or retry only because checks are still
         running: judge the change. ghwatch merges only after the required checks pass and
-        sends ordinary PR check failures to the worker. Mention unfinished checks in the body.
+        returns failures for classification. Mention unfinished checks in the body.
         Do not wait for a test build you start for a person either: return
         waiting_for_human_test with its Actions run id in test_build_runs, and write body and
         reporter_message as the request to post once it is built, without links to the build;

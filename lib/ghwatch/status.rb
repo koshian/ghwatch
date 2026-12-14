@@ -28,6 +28,9 @@ module Ghwatch
         next if task.done?
 
         @io.puts("           error: #{task.last_error.lines.first.strip}") if task.last_error
+        if (dependency = task.metadata.dig("ci_dependency", "number"))
+          @io.puts("           waiting for issue ##{dependency}")
+        end
         change = Array(task.metadata["workspace_changes"]).last
         if change
           files = change["files"]

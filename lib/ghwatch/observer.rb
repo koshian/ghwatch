@@ -26,6 +26,8 @@ module Ghwatch
       end
       if task.waiting_for_human? && (answer = reply(task, snapshot))
         events["reply"] = answer
+      elsif old_ci_wait?(task)
+        events["old_ci_wait"] = {}
       elsif draft_refusal?(task, pull_request)
         events["draft_refused"] = {handoff: pull_request.slice("number", "headRefOid")}
       elsif diagnostic_request?(task, snapshot)
@@ -113,6 +115,15 @@ module Ghwatch
       return true if task.review_state? || task.state == "finalizing"
 
       task.waiting_for_human? && Task::REVIEW_STATES.include?(task.metadata["resume_state"])
+    end
+
+    # Before CI classification, the fourth failure appended a history
+    # entry without actually sending the PR to the worker.
+    def old_ci_wait?(task)
+      history = Array(task.metadata["rework_history"])
+      task.state == "waiting_for_human_input" && task.metadata["resume_state"] == "changes_requested" &&
+        !task.metadata["classified_ci"] && history.last&.dig("source") == "checks" &&
+        history.size > task.metadata["rework_rounds"].to_i
     end
 
     # Older versions attempted a merge without marking the worker's

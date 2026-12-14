@@ -129,6 +129,7 @@ module Ghwatch
         and its artifacts; if it fails, the PR comes back to you. Do not return
         changes_requested for a missing build.
         #{test_build_failure(task)}
+        #{task.metadata["ci_feedback"]}
         Task state: #{task.state}
         Related issue: #{task.issue_number || "none"}
         Pull request: #{task.pr_number}
@@ -424,7 +425,7 @@ module Ghwatch
       ).merge(
         "labels" => Array(pr["labels"]).map { |label| label.is_a?(Hash) ? label["name"] : label },
         "closingIssues" => Array(pr["closingIssuesReferences"]).map { |ref| ref["number"] },
-        "checks" => Array(pr["statusCheckRollup"]).map { |check| check.slice("name", "workflowName", "status", "conclusion") },
+        "checks" => Array(pr["statusCheckRollup"]).map { |check| check.slice("name", "workflowName", "status", "conclusion", "detailsUrl", "context", "state", "targetUrl") },
         "reviews" => Array(pr["reviews"]).map do |review|
           {"author" => login(review["author"]), "state" => review["state"], "submittedAt" => review["submittedAt"], "body" => review["body"]}
         end,

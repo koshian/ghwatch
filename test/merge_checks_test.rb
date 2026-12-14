@@ -16,6 +16,20 @@ class MergeChecksTest < Minitest::Test
       @comments = []
     end
 
+    attr_accessor :dependency_state, :existing_issue
+    attr_reader :filed
+
+    def repo_name = "o/r"
+
+    def reference(number) = {"kind" => "issue", "state" => dependency_state || "open"}
+
+    def open_issue_titled(title) = existing_issue
+
+    def create_issue(title, body, **)
+      @filed = [title, body]
+      77
+    end
+
     def issue(number) = {"number" => number, "state" => "OPEN"}
 
     def issue_signature(issue) = "issue"
@@ -98,9 +112,12 @@ class MergeChecksTest < Minitest::Test
     @task.pr_number = 5
     @task.state = "ready_to_merge"
     @task.last_review_signature = "review"
-    config = OpenStruct.new(auto_merge?: true, reviewer_requires_green_checks?: true, merge_method: "merge", retry_after: 600,
+    config = OpenStruct.new(update_pr_branches?: true, file_found_issues?: true, auto_merge?: true, reviewer_requires_green_checks?: true, merge_method: "merge", retry_after: 600,
       checks_poll_interval: 60)
-    @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: config, state: Struct.new(:x) { def save_task(task) = task }.new,
+    @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: config, state: Struct.new(:x) {
+      def save_task(task) = task
+      def task_for_issue(number) = x
+    }.new,
       github: @github, roles: nil, context_builder: nil, human_channel: @human, log: Ghwatch::Log.new(StringIO.new))
   end
 
@@ -127,30 +144,138 @@ class MergeChecksTest < Minitest::Test
     assert_includes Ghwatch::Result.contract_for("reviewer"), "do not ask for specification or documentation updates"
   end
 
-  def test_an_approved_pr_with_failed_checks_reruns_them_once_then_asks
-    @reviewer.attempt_merge(@task)
-    assert_equal ["h1"], @github.reruns
-    assert_equal "ready_to_merge", @task.state
-    assert_in_delta Time.now.to_i + 60, @task.retry_at, 2, "checks are looked at again after checks_poll_interval"
-
-    @github.pr["statusCheckRollup"].first["status"] = "IN_PROGRESS"
-    @reviewer.attempt_merge(@task)
-    assert_equal ["h1"], @github.reruns, "running checks are waited for"
+  def wait_for_dependency(dependency = {"number" => 21})
+    @task.state = "waiting_for_review"
+    @task.metadata["rework_rounds"] = 3
+    data = {"status" => "waiting_for_dependency", "dependency" => dependency, "body" => "Also failing on master"}
+    @reviewer.send(:apply_result, @task, @github.pr, OpenStruct.new(data: data, signature: "reviewer"))
+    assert_equal 3, @task.metadata["rework_rounds"]
     assert_empty @human.asked
-
-    @github.pr["statusCheckRollup"] = checks("FAILURE")
-    @reviewer.attempt_merge(@task)
-    assert_equal ["h1"], @github.reruns
-    assert_equal "waiting_for_human_input", @task.state
-    assert_equal "waiting_for_review", @task.metadata["resume_state"]
-    assert_includes @human.asked.first, "Linux x86_64"
   end
 
-  def test_a_new_head_gets_its_own_rerun
-    @reviewer.attempt_merge(@task)
+  def test_approved_change_waits_for_existing_issue_and_base_update
+    @github.existing_issue = {"number" => 22}
+    wait_for_dependency("title" => "Existing", "body" => "Failure")
+    assert_nil @github.filed
+    assert_equal "waiting_for_dependency", @task.state
+    refute @task.uses_worker_slot?
+    @task = Ghwatch::Task.from_row(@task.to_row)
+    assert_equal 22, @task.metadata.dig("ci_dependency", "number")
+    @reviewer.check_dependency(@task)
+    assert_empty @github.updates
+    @github.dependency_state = "closed"
+    trees = Object.new
+    def trees.behind_base?(task, pr) = pr["headRefOid"] == "h1"
+    def trees.same_changes?(task, **) = true
+    @reviewer.instance_variable_set(:@worktrees, trees)
+    2.times { @reviewer.check_dependency(@task) }
+    assert_equal ["h1"], @github.updates
+    assert_equal "waiting_for_dependency", @task.state
     @github.pr["headRefOid"] = "h2"
+    @reviewer.check_dependency(@task)
+    assert_equal "ready_to_merge", @task.state
+    refute @task.metadata.key?("ci_dependency")
+    assert_empty @github.reruns
+  end
+
+  def test_ordinary_dependency_without_a_base_change_requires_a_fresh_green_result
+    wait_for_dependency
+    output = StringIO.new
+    Ghwatch::Status.new(state: OpenStruct.new(tasks: [@task], assessments: {}), io: output).print
+    assert_includes output.string, "waiting for issue #21"
+    @github.dependency_state = "closed"
+    trees = Object.new
+    def trees.behind_base?(*args) = false
+    @reviewer.instance_variable_set(:@worktrees, trees)
+    @reviewer.check_dependency(@task)
+    assert_equal ["h1"], @github.reruns
+    def @github.mergeable?(pr) = true
+    def @github.merge_pull_request(number, method:) = @merged = number
+    def @github.merged = @merged
     @reviewer.attempt_merge(@task)
-    assert_equal %w[h1 h2], @github.reruns
+    assert_nil @github.merged
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @reviewer.attempt_merge(@task)
+    assert_equal 5, @github.merged
+    assert_equal "finalizing", @task.state
+  end
+
+  def test_new_dependency_for_failed_final_checks_is_filed_and_rerun
+    failed_workflow
+    wait_for_dependency("title" => "Platform failure", "body" => "Reproduction")
+    assert_equal "Platform failure", @github.filed.first
+    assert_equal 77, @task.metadata.dig("ci_dependency", "number")
+    @github.dependency_state = "closed"
+    trees = Object.new
+    def trees.behind_base?(*args) = false
+    @reviewer.instance_variable_set(:@worktrees, trees)
+    @reviewer.check_dependency(@task)
+    assert_equal [42], @github.reruns
+    assert_equal "ready_to_merge", @task.state
+  end
+
+  def test_changed_patch_drops_approval_and_self_dependency_is_refused
+    wait_for_dependency("number" => 4)
+    assert_equal "waiting_for_review", @task.state
+    wait_for_dependency
+    @github.pr["headRefOid"] = "other"
+    trees = Object.new
+    def trees.same_changes?(*args, **) = false
+    @reviewer.instance_variable_set(:@worktrees, trees)
+    @reviewer.check_dependency(@task)
+    assert_equal "waiting_for_review", @task.state
+    assert_nil @task.last_review_signature
+  end
+
+  def test_no_new_issue_when_filing_is_disabled_or_dependency_would_form_a_cycle
+    @reviewer.instance_variable_get(:@config)[:file_found_issues?] = false
+    wait_for_dependency("title" => "Problem", "body" => "Reproduction")
+    assert_nil @github.filed
+    assert_equal "waiting_for_review", @task.state
+    @reviewer.instance_variable_get(:@state).x = OpenStruct.new(metadata: {"ci_dependency" => {"number" => 4}})
+    wait_for_dependency
+    assert_equal "waiting_for_review", @task.state
+  end
+
+  def test_legacy_ci_escalation_is_classified_without_resetting_other_rounds
+    @task.state = "waiting_for_human_input"
+    @task.human_marker = "old"
+    @task.metadata.merge!("resume_state" => "changes_requested", "failed_checks_head" => "h1",
+      "rework_rounds" => 3, "rework_history" => ([{"source" => "review"}] * 3 + [{"source" => "checks"}]))
+    observer = Ghwatch::Observer.new(github: @github, config: @reviewer.instance_variable_get(:@config))
+    events = observer.events(@task, Ghwatch::TaskSnapshot.capture(task: @task, github: @github))
+    @reviewer.send(:machine).react(@task, events)
+    assert_nil @task.human_marker
+    assert_equal 3, @task.metadata["rework_history"].length
+    assert_equal "waiting_for_review", @task.state
+    wait_for_dependency
+    assert_equal "waiting_for_dependency", @task.state
+  end
+
+  def test_only_a_classified_regression_is_sent_to_the_worker
+    @reviewer.attempt_merge(@task)
+    data = {"status" => "changes_requested", "body" => "A test failed"}
+    outcome = OpenStruct.new(data: data, signature: "reviewer")
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_equal "waiting_for_review", @task.state
+    data["ci_cause"] = "regression"
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_equal "changes_requested", @task.state
+    assert_equal 1, @task.metadata["rework_rounds"]
+  end
+
+  def test_failed_checks_need_classification_before_rerun
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+    assert_empty @github.reruns
+    @reviewer.send(:apply_result, @task, @github.pr, OpenStruct.new(data: {"status" => "rerun_checks"}))
+    assert_equal ["h1"], @github.reruns
+    assert_equal "ready_to_merge", @task.state
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state
+    @task.metadata["ci_rerun"]["at"] -= 601
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
     assert_empty @human.asked
   end
 
@@ -265,23 +390,13 @@ class MergeChecksTest < Minitest::Test
     run
   end
 
-  def test_a_waiver_requires_evidence_and_expires_on_rerun
-    run = failed_workflow
-    outcome = OpenStruct.new(data: {"status" => "merge", "body" => "Reviewed"}, signature: "reviewer")
+  def test_final_failure_can_no_longer_be_waived
+    failed_workflow
+    outcome = OpenStruct.new(data: {"status" => "merge", "body" => "Reviewed", "final_checks_exception" => "Fails on master"})
     @reviewer.send(:apply_result, @task, @github.pr, outcome)
     assert_equal "waiting_for_review", @task.state
-    outcome.data["final_checks_exception"] = "Windows also fails on master"
-    @reviewer.send(:apply_result, @task, @github.pr, outcome)
-    assert_equal "ready_to_merge", @task.state
-    assert_nil @reviewer.send(:final_checks, @task, @github.pr)
-    builder = Ghwatch::ContextBuilder.new(config: OpenStruct.new)
-    context = builder.finalizer(task: @task, issue: @github.issue(4), pull_request: @github.pr)
-    assert_includes context, "Windows also fails on master"
-    assert_includes context, "https://example.com/mac"
-    run["run_attempt"] = 2
-    @reviewer.attempt_merge(@task)
-    assert_equal "waiting_for_review", @task.state
-    refute @task.metadata["final_checks"].key?("exception")
+    assert_equal "ci_failed", @reviewer.send(:final_checks, @task, @github.pr)
+    refute @task.metadata.key?("rework_rounds")
   end
 
   def test_dispatched_failure_in_pr_rollup_still_goes_to_review

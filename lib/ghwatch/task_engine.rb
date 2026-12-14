@@ -10,7 +10,7 @@ module Ghwatch
     # of its own; without it, one loop runs them all.
     LANES = {
       worker: Task::WORKER_STATES,
-      review: %w[splitting waiting_for_review checking_test_result ready_to_merge finalizing]
+      review: %w[waiting_for_dependency splitting waiting_for_review checking_test_result ready_to_merge finalizing]
     }.freeze
 
     def initialize(state:, github:, human_channel:, worker_action:, reviewer_action:, finalizer_action:, config:,
@@ -167,6 +167,8 @@ module Ghwatch
         @reviewer_action.run(task)
       when "checking_test_result"
         @reviewer_action.check_test_result(task)
+      when "waiting_for_dependency"
+        @reviewer_action.check_dependency(task)
       when "ready_to_merge"
         @reviewer_action.attempt_merge(task)
       when "finalizing"
@@ -198,7 +200,7 @@ module Ghwatch
       release_idle_build(task)
       # A review wait with nothing scheduled would never be looked at again;
       # the reviewer itself skips a head it has already reviewed.
-      if %w[waiting_for_review checking_test_result].include?(task.state) && task.retry_at.nil?
+      if %w[waiting_for_review waiting_for_dependency checking_test_result].include?(task.state) && task.retry_at.nil?
         task.schedule_retry(after: @config.retry_after)
       end
       @observer.record(task, snapshot)
@@ -242,7 +244,7 @@ module Ghwatch
     # merge waits on GitHub's checks and the finalizer only reads. A build
     # there takes tens of gigabytes, so it goes then, once; a change that is
     # requested later builds again.
-    BUILDLESS_STATES = %w[ready_to_merge finalizing].freeze
+    BUILDLESS_STATES = %w[waiting_for_dependency ready_to_merge finalizing].freeze
 
     def release_idle_build(task)
       unless BUILDLESS_STATES.include?(task.state)
