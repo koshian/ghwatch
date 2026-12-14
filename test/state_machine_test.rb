@@ -71,6 +71,7 @@ class StateMachineTest < Minitest::Test
     "pushed" => {worker: "same", review: "same", checking: "waiting_for_review", build: "waiting_for_review", merge: "waiting_for_review",
                  wait_work: "waiting_for_review"},
     "reply" => {wait_work: "waiting_for_review", wait_final: "finalizing"},
+    "draft_refused" => {wait_work: "waiting_for_review"},
     "diagnostic_request" => {wait_work: "waiting_for_review"},
     "final_evidence" => {wait_final: "finalizing"},
     "activity" => {worker: "same", review: "same", build: "waiting_for_review", merge: "waiting_for_review"}
@@ -90,6 +91,8 @@ class StateMachineTest < Minitest::Test
       "handoff_failed" => "waiting_for_human_input", "failed" => "same", "needs_split" => "splitting"
     },
     "reviewer" => {
+      "draft_wait" => "same",
+      "draft_ready" => "waiting_for_review",
       "rerunning" => "ready_to_merge",
       "branch_updated" => "same", "merge" => "ready_to_merge", "split" => "splitting", "changes_requested" => "changes_requested",
       "author_changes" => "waiting_for_review", "workspace_diverged" => "waiting_for_human_input",

@@ -33,6 +33,11 @@ module Ghwatch
       def run(task, role: "reviewer")
         snapshot = TaskSnapshot.capture(task: task, github: @github)
         pull_request = snapshot.pull_request || raise("PR ##{task.pr_number} is unavailable")
+        if pull_request["isDraft"]
+          handle_draft(task, snapshot, pull_request)
+          return
+        end
+        task.metadata.delete("draft_handoff")
         task.issue_number ||= linked_issue_number(pull_request)
         issue = task.issue_number && with_split_plan(@github.issue(task.issue_number))
         return if update_behind_branch(task, pull_request)
@@ -116,7 +121,29 @@ module Ghwatch
 
       private
 
+      # Run at the start of review so a transient CLI error retries the
+      # handoff without asking the worker to repeat the implementation.
+      def handle_draft(task, snapshot, pr)
+        handoff = task.metadata["draft_handoff"]
+        eligible = handoff && handoff == pr.slice("number", "headRefOid") &&
+          pr["state"] == "OPEN" && pr["headRefOid"] && task.issue_number && !task.metadata["external_pr"] &&
+          !task.metadata["review_only"] && task.pr_number == pr["number"] && task.branch == pr["headRefName"] &&
+          pr.dig("headRepository", "nameWithOwner") == @github.repo_name &&
+          pr.dig("author", "login") == @github.viewer_login &&
+          !Github.hands_off?(pr, viewer: -> { @github.viewer_login })
+        if eligible && @github.ready_pull_request(task.pr_number, expected_head: pr["headRefOid"])
+          @log.info("[#{task.id}] marked PR ##{task.pr_number} ready for review")
+          decide(task, "reviewer", "draft_ready")
+        else
+          task.last_review_signature = snapshot.review_signature
+          decide(task, "reviewer", "draft_wait")
+        end
+        task.metadata.delete("draft_handoff")
+        @state.save_task(task)
+      end
+
       def merge_result(task, snapshot, pull_request)
+        return "pr_changed" if pull_request["isDraft"]
         return "pr_changed" if task.last_review_signature != snapshot.review_signature
         return keep_unmerged(task, pull_request) if Github.no_merge?(pull_request)
         return "manual" unless @config.auto_merge?
@@ -139,6 +166,8 @@ module Ghwatch
         begin
           @github.merge_pull_request(task.pr_number, method: @config.merge_method)
         rescue => e
+          return "pr_changed" if e.message.include?("Pull Request is still a draft")
+
           task.last_error = "merge refused: #{e.message}"
           ask_about_refused_merge(task, e.message)
           return "refused"

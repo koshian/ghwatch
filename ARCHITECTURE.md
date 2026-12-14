@@ -230,6 +230,8 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
+| `draft_wait` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Leave this draft for its author to mark ready |
+| `draft_ready` | `waiting_for_review`; forget the last review; run now | The worker's draft is ready. Refresh the PR before review |
 | `rerunning` | `ready_to_merge`; retry after `checks_poll_interval` | The reviewer requested a rerun of transient final check failures |
 | `branch_updated` | unchanged; run now | The PR was behind its base and was updated; review the new head |
 | `merge` | `ready_to_merge`; run now | Approved; with `auto_merge` off a person merges |
@@ -307,6 +309,7 @@ the first one with a rule for the task's group is applied.
 | Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); clear the wait; rework: failed checks; count a rework round; forget the last review; run now; once per PR head; not for PRs ghwatch only reviews | — | — |
 | Someone pushed to the PR | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
 | A person replied after the question (PR or issue) | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
+| Resume review after a draft blocked an earlier merge | — | — | — | — | — | — | `waiting_for_review`; clear the wait; forget the last review; restore the reviewed draft handoff; run now | — | — |
 | Reassess a worker request to run automated tests | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
 | Reassess an earlier test request with final CI results | — | — | — | — | — | — | — | `finalizing`; run now | — |
 | New comment or review by a person | — | unchanged; run now | unchanged; run now | `waiting_for_review`; run now | — | `waiting_for_review`; run now | — | — | — |

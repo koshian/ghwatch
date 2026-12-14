@@ -34,8 +34,15 @@ module Ghwatch
           categories: category_list
         )
         task.metadata.delete("ci_note")
+        started = Time.now.to_i
         outcome = @roles.run("worker", context: context, cwd: task.worktree || @project.root, task: task)
         remember_outcome(task, outcome)
+        # A pre-existing PR may belong to a person using the same GitHub
+        # account. Only remember a PR that appeared during this worker run.
+        if !snapshot.pull_request && task.branch && !task.metadata["external_pr"]
+          opened = @github.pull_request_for_branch(task.branch, since: started)
+          task.metadata["worker_pr"] = opened.fetch("number") if opened
+        end
 
         unless outcome.success?
           retry_failed_role(task, outcome, "worker")
@@ -139,6 +146,7 @@ module Ghwatch
           task.metadata["human_test_request"] = (data["status"] == "waiting_for_human_test") ? data.fetch("question") : nil
           return if unready_handoff(task, pull_request, outcome)
 
+          record_draft_handoff(task, pull_request)
           decide(task, "worker", "waiting_for_review")
         when "waiting_for_human_input"
           wait_for_human(task, data.fetch("question"), outcome, kind: "human-question")
@@ -150,6 +158,11 @@ module Ghwatch
           return hand_findings_over(task, data, outcome) unless pull_request
 
           task.pr_number = pull_request.fetch("number")
+          if pull_request["isDraft"]
+            return if unready_handoff(task, pull_request, outcome)
+
+            record_draft_handoff(task, pull_request)
+          end
           decide(task, "worker", pull_request["mergedAt"] ? "merged" : "done")
         when "deferred"
           defer(task, data)
@@ -161,6 +174,12 @@ module Ghwatch
         else
           raise "unknown worker status #{data["status"].inspect}"
         end
+      end
+
+      def record_draft_handoff(task, pr)
+        return unless pr["isDraft"] && task.metadata["worker_pr"] == pr["number"]
+
+        task.metadata["draft_handoff"] = pr.slice("number", "headRefOid")
       end
 
       # The worktree catches up with what others pushed to the PR (ghwatch

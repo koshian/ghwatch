@@ -26,6 +26,8 @@ module Ghwatch
       end
       if task.waiting_for_human? && (answer = reply(task, snapshot))
         events["reply"] = answer
+      elsif draft_refusal?(task, pull_request)
+        events["draft_refused"] = {handoff: pull_request.slice("number", "headRefOid")}
       elsif diagnostic_request?(task, snapshot)
         events["diagnostic_request"] = {}
       elsif task.state == "waiting_for_human_test" && task.metadata["resume_state"] == "finalizing" &&
@@ -111,6 +113,21 @@ module Ghwatch
       return true if task.review_state? || task.state == "finalizing"
 
       task.waiting_for_human? && Task::REVIEW_STATES.include?(task.metadata["resume_state"])
+    end
+
+    # Older versions attempted a merge without marking the worker's
+    # original draft ready. Only resume the exact head that passed review.
+    def draft_refusal?(task, pr)
+      return false unless pr && pr["state"] == "OPEN" && task.state == "waiting_for_human_input" &&
+        task.metadata["resume_state"] == "waiting_for_review" && task.last_error.to_s.include?("Pull Request is still a draft")
+      return true unless pr["isDraft"]
+      return false if task.metadata["external_pr"] || task.metadata["review_only"] || task.branch != pr["headRefName"]
+      return false unless task.metadata.dig("reviewed_heads", "pr") == pr["number"] &&
+        task.metadata.dig("reviewed_heads", "reviewer") == pr["headRefOid"]
+
+      Array(pr["comments"]).any? do |comment|
+        comment["body"].to_s.include?("<!-- ghwatch:worker-summary:") && comment.dig("user", "login") == @github.viewer_login
+      end
     end
 
     def diagnostic_request?(task, snapshot)

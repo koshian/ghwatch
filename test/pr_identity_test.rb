@@ -53,6 +53,15 @@ class PrIdentityTest < Minitest::Test
 
     def owner_login = "koshian"
 
+    def repo_name = "koshian/demo"
+
+    def viewer_login = "koshian"
+
+    def ready_pull_request(number, expected_head:)
+      @comments << [:ready, number, expected_head]
+      true
+    end
+
     def human_comments_after(number, marker:)
       @lookups << number
       ["reply"]
@@ -299,6 +308,93 @@ class PrIdentityTest < Minitest::Test
     assert restored.uses_worker_slot?
     assert_nil restored.human_marker
     assert_equal [[:pr, 164, "Prepare the required test build first"]], @github.comments
+  end
+
+  def create_draft
+    create_pr
+    @github.pr.merge!("isDraft" => true, "headRefOid" => "abc", "author" => {"login" => "koshian"},
+      "headRepository" => {"nameWithOwner" => "koshian/demo"})
+  end
+
+  def test_worker_created_draft_becomes_ready_after_handoff
+    roles = Minitest::Mock.new
+    outcome = Ghwatch::RoleRunner::Outcome.new(success: true, role: "worker", runner: "test", model: "test",
+      data: {"status" => "waiting_for_review", "pr" => 164}, error_kind: nil, error: nil, raw_output: "")
+    roles.expect(:run, outcome) do |role, **options|
+      create_draft
+      role == "worker"
+    end
+    command = OpenStruct.new
+    def command.run(*) = OpenStruct.new(success?: true, stdout: "")
+    worker = Ghwatch::Actions::Worker.new(worktrees: nil, command: command,
+      **action_options.merge(roles: roles, context_builder: Ghwatch::ContextBuilder.new(config: @config)))
+    worker.run(@task)
+    assert_equal "waiting_for_review", @task.state
+    assert_equal 164, @task.metadata["worker_pr"]
+    assert_empty @github.comments.select { |kind, *| kind == :ready }
+    @github.comments.clear
+    reviewer = Ghwatch::Actions::Reviewer.new(**action_options)
+    reviewer.run(@task)
+    assert_equal [[:ready, 164, "abc"]], @github.comments
+    assert @task.retry_due?
+    reviewer.run(@task)
+    assert_equal 1, @github.comments.length, "do not repeat while GitHub still shows a draft"
+    refute @task.retry_due?
+  end
+
+  def test_unpushed_changes_prevent_draft_handoff
+    create_draft
+    @task.metadata["worker_pr"] = 164
+    worktrees = Object.new
+    def worktrees.handoff_problem(*) = {path: "w", changed: [], unpushed: ["abc"]}
+    worker = Ghwatch::Actions::Worker.new(worktrees: worktrees, command: nil, **action_options)
+    worker.send(:apply_result, @task, OpenStruct.new(data: {"status" => "waiting_for_review", "pr" => 164}))
+    assert_equal "continuing", @task.state
+    refute @task.metadata.key?("draft_handoff")
+    assert_empty @github.comments
+  end
+
+  def test_drafts_are_left_alone_without_a_matching_handoff
+    create_draft
+    @task.pr_number = 164
+    @task.state = "waiting_for_review"
+    reviewer = Ghwatch::Actions::Reviewer.new(**action_options)
+    reviewer.run(@task)
+    handoff = @github.pr.slice("number", "headRefOid")
+    @task.metadata["draft_handoff"] = handoff.merge("headRefOid" => "old")
+    reviewer.run(@task)
+    @task.metadata["draft_handoff"] = handoff
+    @task.metadata["external_pr"] = true
+    reviewer.run(@task)
+    @task.metadata.delete("external_pr")
+    @task.metadata["draft_handoff"] = handoff
+    @github.pr["author"]["login"] = "someone-else"
+    reviewer.run(@task)
+    @task.state = "ready_to_merge"
+    reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+    assert_empty @github.comments
+  end
+
+  def test_old_draft_merge_refusal_recovers_only_for_the_reviewed_head
+    create_draft
+    @task.pr_number = 164
+    @task.state = "waiting_for_human_input"
+    @task.last_error = "merge refused: Pull Request is still a draft (mergePullRequest)"
+    @task.human_marker = "old-marker"
+    @task.metadata.merge!("resume_state" => "waiting_for_review", "reviewed_heads" => {"pr" => 164, "reviewer" => "abc"})
+    @github.pr["comments"] = [{"id" => 3, "user" => {"login" => "koshian"}, "body" => "<!-- ghwatch:worker-summary:x -->"}]
+    @github.pr["headRefOid"] = "changed"
+    @engine.reconcile_all
+    assert @task.waiting_for_human?
+    @task.metadata["observed"] = {"head" => "abc"}
+    @github.pr["headRefOid"] = "abc"
+    @engine.reconcile_all
+    assert_equal "waiting_for_review", @task.state
+    assert_nil @task.human_marker
+    assert_nil @task.last_error
+    Ghwatch::Actions::Reviewer.new(**action_options).run(@task)
+    assert_equal [[:ready, 164, "abc"]], @github.comments
   end
 
   def test_worker_validates_branch_before_storing_pr_identity

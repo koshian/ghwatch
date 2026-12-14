@@ -78,6 +78,7 @@ module Ghwatch
       reset_review: "forget the last review",
       forget_pr: "forget the PR (tasks with an issue)",
       record_pr: "record the PR",
+      recover_draft: "restore the reviewed draft handoff",
       cleanup_review: "remove the review workspace",
       cleanup: "remove worktrees",
       abandon_pr: "close the PR, delete the branch and worktrees",
@@ -120,6 +121,8 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "reviewer" => {
+        "draft_wait" => rule(nil, :retry_later),
+        "draft_ready" => rule("waiting_for_review", :reset_review, :run_now),
         "rerunning" => rule("ready_to_merge", :retry_after_checks),
         "branch_updated" => rule(nil, :run_now),
         "merge" => rule("ready_to_merge", :run_now),
@@ -200,6 +203,8 @@ module Ghwatch
       ["test_build", "failed"] => "The test build failed or did not finish in time; the reviewer reads why",
       ["reviewer", "merge"] => "Approved; with `auto_merge` off a person merges",
       ["reviewer", "comment"] => "Non-blocking; the same head is not reviewed again until something changes",
+      ["reviewer", "draft_wait"] => "Leave this draft for its author to mark ready",
+      ["reviewer", "draft_ready"] => "The worker's draft is ready. Refresh the PR before review",
       ["reviewer", "already_reviewed"] => "Nothing changed since the last review of this head",
       ["reviewer", "pr_changed"] => "The PR changed during the review",
       ["test_judge", "passed"] => "Everything asked was confirmed, or a maintainer accepted it",
@@ -303,6 +308,9 @@ module Ghwatch
       ["reply", "A person replied after the question (PR or issue)", {
         wait_work: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now),
         wait_final: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now)
+      }],
+      ["draft_refused", "Resume review after a draft blocked an earlier merge", {
+        wait_work: rule("waiting_for_review", :clear_wait, :reset_review, :recover_draft, :run_now)
       }],
       ["diagnostic_request", "Reassess a worker request to run automated tests", {
         wait_work: rule(:resume, :clear_wait, :run_now)
@@ -584,6 +592,9 @@ module Ghwatch
           task.pr_number = nil
           task.last_review_signature = nil
         end
+      when :recover_draft
+        task.last_error = nil
+        task.metadata["draft_handoff"] = context[:handoff]
       when :record_pr then task.pr_number = context.fetch(:pr_number)
       when :cleanup_review then @worktrees&.cleanup_review(task)
       when :cleanup then @worktrees&.cleanup(task)

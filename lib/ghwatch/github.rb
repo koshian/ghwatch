@@ -349,6 +349,29 @@ module Ghwatch
       raise unless e.message.match?(/Reference does not exist|Not Found|422|404/)
     end
 
+    # A maintainer can turn a PR back into a draft to suspend review.
+    # Check the latest head and the filtered events immediately before ready.
+    def ready_pull_request(number, expected_head:)
+      owner, name = repo_name.split("/", 2)
+      query = <<~GRAPHQL
+        query($owner: String!, $name: String!, $number: Int!) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              state isDraft headRefOid
+              timelineItems(last: 1, itemTypes: [CONVERT_TO_DRAFT_EVENT]) { nodes { __typename } }
+            }
+          }
+        }
+      GRAPHQL
+      data = gh_json("api", "graphql", "-f", "owner=#{owner}", "-f", "name=#{name}", "-F", "number=#{number}", "-f", "query=#{query}")
+      pr = data.dig("data", "repository", "pullRequest")
+      return false unless pr && pr["state"] == "OPEN" && pr["isDraft"] && pr["headRefOid"] == expected_head
+      return false unless pr.dig("timelineItems", "nodes") == []
+
+      gh("pr", "ready", number.to_s)
+      true
+    end
+
     def merge_pull_request(number, method: "merge")
       gh("pr", "merge", number.to_s, "--#{method}")
     end

@@ -54,6 +54,22 @@ class GithubPrTest < Minitest::Test
     assert_nil pull_request["headRepository"]
   end
 
+  def test_ready_checks_for_new_commits_and_conversion_back_to_draft
+    pr = {"state" => "OPEN", "isDraft" => true, "headRefOid" => "abc", "timelineItems" => {"nodes" => []}}
+    command = Minitest::Mock.new
+    github = Github.new(project: OpenStruct.new(root: "."), command: command)
+    [pr.merge("headRefOid" => "other"), pr.merge("timelineItems" => {"nodes" => [{"__typename" => "ConvertToDraftEvent"}]}), pr].each do |item|
+      result = Ghwatch::Command::Result.new(argv: [], stdout: JSON.generate(data: {repository: {pullRequest: item}}),
+        stderr: "", exit_code: 0, timed_out: false)
+      command.expect(:run, result) do |*args, **options|
+        args.first(3) == ["gh", "api", "graphql"] && args.last.include?("CONVERT_TO_DRAFT_EVENT")
+      end
+      command.expect(:run, result) { |*args, **options| args == %w[gh pr ready 164] } if item == pr
+      assert_equal item == pr, github.ready_pull_request(164, expected_head: "abc")
+    end
+    command.verify
+  end
+
   def test_latest_merge_is_read_from_recently_updated_prs
     command = Minitest::Mock.new
     result = Ghwatch::Command::Result.new(

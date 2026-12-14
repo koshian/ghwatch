@@ -788,6 +788,13 @@ or supplies a public justification for accepting an unrelated or pre-existing fa
 That exception expires on a new head, dispatch, attempt or changed job result.
 A fork's branch still needs a manual merge.
 
+When a worker opens a draft for an issue, ghwatch keeps it in draft during
+implementation and diagnostic CI. At review handoff, ghwatch checks the PR number,
+branch, repository, author and commit and runs `gh pr ready` before starting review.
+It leaves externally opened PRs and PRs converted back to draft alone. If an older
+version stopped on a draft merge refusal, ghwatch can resume review for the same
+reviewed commit with a worker summary from its own account.
+
 During implementation the worker can request `needs_ci` on its open PR to diagnose
 a platform-specific failure. ghwatch starts the configured workflow on the task
 branch in the same repository or reuses a run for the current commit. It polls
