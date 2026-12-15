@@ -24,7 +24,8 @@ module Ghwatch
     }.freeze
 
     def initialize(config:, command:, prompt_store:, log: Log.new, verbose: false, limits: ModelLimits.new,
-      clock: -> { Time.now.to_i }, worktrees: nil)
+      clock: -> { Time.now.to_i }, worktrees: nil, build_cache: nil)
+      @build_cache = build_cache
       @worktrees = worktrees
       @limits = limits
       @clock = clock
@@ -37,14 +38,24 @@ module Ghwatch
 
     # Worktrees an agent made for itself are removed once it is done.
     def run(role, context:, cwd:, task: nil)
-      return run_models(role, context: context, cwd: cwd, task: task) unless @worktrees
-
-      @worktrees.watch_agent_run(cwd) { run_models(role, context: context, cwd: cwd, task: task) }
+      invoke = lambda do
+        if @build_cache && task && %w[worker reviewer deep_reviewer].include?(role.to_s)
+          @build_cache.with_slot(@config.build_cache, task.id, cwd) do |env|
+            run_models(role, context: context, cwd: cwd, task: task, env: env)
+          end
+        else
+          run_models(role, context: context, cwd: cwd, task: task)
+        end
+      end
+      @worktrees ? @worktrees.watch_agent_run(cwd, &invoke) : invoke.call
     end
 
-    def run_models(role, context:, cwd:, task: nil)
+    def run_models(role, context:, cwd:, task: nil, env: {})
       role_config = @config.role(role)
       prompt = @prompt_store.compose(role, context: context)
+      if env.key?("CARGO_TARGET_DIR")
+        prompt = "#{prompt}\nCargo uses the shared $CARGO_TARGET_DIR. Use it for build outputs such as debug binaries. Keep temporary test files local. Do not clean the shared cache."
+      end
       last_outcome = nil
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       elapsed = -> { (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round }
@@ -74,7 +85,7 @@ module Ghwatch
           prompt: prompt,
           cwd: cwd,
           extra_args: target.args,
-          progress: progress
+          progress: progress, env: env
         )
 
         if invocation.success?

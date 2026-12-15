@@ -41,6 +41,10 @@ module Ghwatch
       data.fetch("project", {})
     end
 
+    def build_cache
+      data.fetch("build_cache", {})
+    end
+
     def github
       data.fetch("github", {})
     end
@@ -246,7 +250,28 @@ module Ghwatch
       }
     }.freeze
 
+    def validate_build_cache!
+      cache = build_cache
+      unless cache.is_a?(Hash) && [true, false].include?(cache.fetch("enabled", false))
+        raise Error, "[build_cache].enabled must be a boolean"
+      end
+      slots = cache.fetch("slots", 2)
+      raise Error, "[build_cache].slots must be a positive integer" unless slots.is_a?(Integer) && slots.positive?
+
+      env = cache.fetch("env", {})
+      unless env.is_a?(Hash) && env.all? { |key, value| key.match?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && value.is_a?(String) && !value.include?("\0") }
+        raise Error, "[build_cache.env] must map environment variable names to strings"
+      end
+      if env.key?("CARGO_TARGET_DIR") && env["CARGO_TARGET_DIR"] != "{cache}/target"
+        raise Error, "CARGO_TARGET_DIR must be {cache}/target"
+      end
+      if cache["enabled"] && !env.values.any? { |value| value.include?("{cache}") }
+        raise Error, "[build_cache.env] must use {cache} when enabled"
+      end
+    end
+
     def validate!
+      validate_build_cache!
       raise Error, "[project].max_workers must be positive" if max_workers < 1
       raise Error, "[project].candidate_limit must be positive" if candidate_limit < 1
       raise Error, "[project].human_wait_cleanup must be a string" unless project.fetch("human_wait_cleanup", "").is_a?(String)

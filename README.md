@@ -260,6 +260,41 @@ kept, with a warning, when a process works in it, when it has changes, or when i
 is on no remote branch, since it may then be a person's or hold work. Agents are told
 that human test instructions must not depend on files in these workspaces.
 
+### Persistent build caches
+
+To reuse dependencies across task worktrees, add this optional section to
+`.ghwatch/config.toml` in a trusted project.
+
+```toml
+[build_cache]
+enabled = true
+slots = 2
+
+[build_cache.env]
+CARGO_TARGET_DIR = "{cache}/target"
+```
+
+Each worker, reviewer or deep reviewer holds an exclusive file lock during
+its run, including model fallbacks. ghwatch expands `{cache}` in environment
+values to the absolute path of a slot under `.git/ghwatch/build-cache/`.
+Two slots cover the worker and review lanes. The same task and worktree
+get their previous slot when available. When all slots are busy, the agent
+runs with its usual environment. Other projects default to caching disabled.
+
+For Cargo use the exact value above. On checkout or task changes ghwatch
+runs `cargo clean --workspace --frozen` for dev and release in the slot.
+This keeps external dependencies and prevents old workspace binaries from
+passing tests in a checkout with older source timestamps. If this fails
+(for example on an older Cargo), the agent uses its usual environment.
+Use this with a root Cargo workspace, a current lockfile and standard host
+profiles. Custom profiles, cross targets and separate build directories
+are outside this cleanup. Scripts should read binaries from
+`$CARGO_TARGET_DIR/debug` or `$CARGO_TARGET_DIR/release`. Worktree-local
+`target/tmp` remains available for test data.
+
+Slots persist after worktree removal and have no size limit. To reclaim
+space, stop ghwatch and its agents before removing the build-cache directory.
+
 ## Roles and models
 
 Everything is configured per project in `.ghwatch/config.toml`.

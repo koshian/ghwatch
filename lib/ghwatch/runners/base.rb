@@ -28,13 +28,13 @@ module Ghwatch
         @reaper = reaper
       end
 
-      def run(model:, prompt:, cwd:, extra_args: [], progress: nil)
+      def run(model:, prompt:, cwd:, extra_args: [], progress: nil, env: {})
         # The prompt goes through stdin: as a single argv entry it can exceed
         # Linux's per-argument limit (128KiB) and fail with E2BIG.
         argv = build_argv(model: model, extra_args: extra_args)
         timeout = Duration.seconds(@settings.fetch("timeout", "90m"))
         mark = @reaper.new_mark
-        options = {chdir: cwd, timeout: timeout, stdin: prompt, env: {ProcessReaper::VARIABLE => mark}}
+        options = {chdir: cwd, timeout: timeout, stdin: prompt, env: env.merge(ProcessReaper::VARIABLE => mark)}
         options[:progress] = progress if progress
         result = begin
           @command.run(*argv, **options)
