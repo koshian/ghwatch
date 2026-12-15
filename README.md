@@ -755,7 +755,11 @@ told to consider it once the agents' time on the issue exceeds what a developer 
 on its estimated size (1, 2, 3, 6, 12 and 24 hours for 1, 2, 3, 5, 8 and 13). Either way the
 task goes to `splitting`, and the splitter decides what the work under way keeps and files
 the rest as parts; a part can wait for the kept work (`Depends on: #parent`), and triage starts
-it once the parent's task is finished. The kept part is posted on the parent with the plan.
+it once the parent's task is finished and its PR has merged. The parent issue itself stays
+open for its children. Triage passes the parent's task and PR state to the model and
+rechecks the child when either changes, even when the child issue hasn't been edited.
+Dependencies on siblings still wait for their issues to close. The kept part is posted
+on the parent with the plan.
 The worker then narrows the PR to that part, or, when the PR already does just that, it is
 reviewed again as it is. When the splitter keeps the issue whole, the work goes on where it
 was, and the worker and reviewer are told not to ask again. The finalizer does not close the

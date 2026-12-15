@@ -135,7 +135,11 @@ module Ghwatch
         its parts are plainly independent. An issue whose comments hold ghwatch's split plan
         was split already: it is deferred while the issues the plan lists are open, and
         closed once they are all done. An issue that says it is a part of a split (Parent:,
-        親 Issue:) is deferred while an issue it depends on (Depends on:, 依存:) is open.
+        親 Issue:) waits for open dependencies (Depends on:, 依存:) other than its own parent.
+        For a dependency on its own parent, use parentWork. The parent stays open to track
+        its children. When taskState is done and prState is merged, the retained work is finished. Discard
+        any earlier wait for that parent and assess the child on its own merits now. If the
+        task is active or the PR is unmerged, defer. If unknown, check the evidence before assuming completion.
 
         A blocked issue needs human information or a human decision now; its comment asks for
         it, repeating an earlier question that is still unanswered. Once the answers needed

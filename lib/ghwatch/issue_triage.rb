@@ -35,6 +35,7 @@ module Ghwatch
       # long as ghwatch does.
       remove_instance_variable(:@last_resolved_at) if defined?(@last_resolved_at)
       @done_at = nil
+      @parent_work = {}
       note_milestones
       candidates = candidate_issues
       return if candidates.empty?
@@ -45,12 +46,13 @@ module Ghwatch
       quiet, maybe = candidates.partition do |summary|
         assessment = previous[summary["number"]]
         assessment && summary["updatedAt"] && assessment[:issue_updated_at] == summary["updatedAt"] &&
+          assessment[:issue_signature].to_s.end_with?(parent_suffix(summary)) &&
           current?(summary["number"], assessment)
       end
       details = maybe.map { |summary| @github.issue(summary["number"]) }
       relabeled, changed = details.partition { |issue| unchanged?(issue, previous[issue["number"]]) }
       relabeled.each do |issue|
-        @state.touch_assessment(issue["number"], signature: @github.issue_content_signature(issue), issue_updated_at: issue["updatedAt"])
+        @state.touch_assessment(issue["number"], signature: assessment_signature(issue), issue_updated_at: issue["updatedAt"])
       end
       unchanged = quiet.map { |summary| summary["number"] } + relabeled.map { |issue| issue["number"] }
       return start_issues(ready_numbers(unchanged, previous).first(available_slots)) if changed.empty?
@@ -62,7 +64,7 @@ module Ghwatch
 
       unless changed.empty?
         context = @context_builder.triage(
-          candidates: changed.map { |issue| issue.merge("referenced" => references.for(issue)) },
+          candidates: changed.map { |issue| issue.merge("referenced" => references.for(issue), "parentWork" => parent_work(issue)) },
           previous_assessments: changed.to_h { |issue| [issue["number"], previous[issue["number"]]] },
           categories: @categories&.list
         )
@@ -85,9 +87,43 @@ module Ghwatch
     private
 
     def unchanged?(issue, previous)
-      return false unless previous && previous[:issue_signature] == @github.issue_content_signature(issue)
+      return false unless previous && previous[:issue_signature] == assessment_signature(issue)
 
       current?(issue["number"], previous)
+    end
+
+    # A mid-work split leaves the parent open to track its children. Its
+    # retained work can finish without changing the child's updatedAt.
+    def parent_work(issue)
+      parent = Github.split_parent(issue)
+      return unless parent && Github.split_dependencies(issue).include?(parent)
+
+      @parent_work ||= {}
+      @parent_work[parent] ||= begin
+        task = @state.task_for_issue(parent) || @state.tasks.select { |t| t.issue_number == parent && t.done? }
+          .max_by { |t| t.metadata["state_since"].to_i }
+        work = {"parent" => parent, "taskState" => task&.state || "unknown", "pr" => task&.pr_number}.compact
+        if task&.done? && task.pr_number
+          work["prState"] = parent_pr_state(task.pr_number)
+        end
+        work
+      end
+    end
+
+    def parent_pr_state(number)
+      @github.reference(number).fetch("state")
+    rescue => e
+      @log.warn("could not verify parent PR ##{number}: #{e.message}")
+      "unknown"
+    end
+
+    def parent_suffix(issue)
+      work = parent_work(issue)
+      work ? ":#{JSON.generate(work)}" : ""
+    end
+
+    def assessment_signature(issue)
+      @github.issue_content_signature(issue) + parent_suffix(issue)
     end
 
     # Whether an assessment still holds for an issue that did not change.
@@ -157,7 +193,10 @@ module Ghwatch
     def screen(issues, previous, references)
       return issues unless @screening.enabled? && !issues.empty?
 
-      fresh = issues.reject { |issue| before_milestones?(previous[issue["number"]]) }
+      # Screening sees only the open parent, not the work it kept.
+      fresh = issues.reject { |issue| parent_work(issue) || before_milestones?(previous[issue["number"]]) }
+      return issues if fresh.empty?
+
       settled = @screening.settle(fresh, open_pull_requests: @github.open_pull_requests, previous: previous,
         references: references)
       issues.reject do |issue|
@@ -266,7 +305,7 @@ module Ghwatch
           status: status,
           reason: reason,
           comment: comment,
-          signature: @github.issue_content_signature(issue),
+          signature: assessment_signature(issue),
           at: assessed_at,
           issue_updated_at: issue["updatedAt"],
           size: size,
@@ -325,10 +364,15 @@ module Ghwatch
       waits = (Github.split_plan_parts(Github.split_plan(issue["comments"])) + Github.split_dependencies(issue)).uniq
       return nil if waits.empty?
 
-      parent = Github.split_parent(issue)
+      work = parent_work(issue)
       states = references.for(issue).to_h { |item| [item["number"], item["state"]] }
       open = waits.select do |number|
-        (number == parent) ? !@state.task_for_issue(number).nil? : states.fetch(number, "open") == "open"
+        if work && number == work["parent"]
+          @state.task_for_issue(number) ||
+            (work["prState"] && work["prState"] != "merged" && states.fetch(number, "open") == "open")
+        else
+          states.fetch(number, "open") == "open"
+        end
       end
       open.empty? ? nil : open.map { |number| "##{number}" }.join(", ")
     end

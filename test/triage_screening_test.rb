@@ -15,7 +15,7 @@ class TriageScreeningTest < Minitest::Test
       @read = []
     end
 
-    def open_issues = @issues.values.map { |issue| issue.slice("number", "updatedAt") }
+    def open_issues = @issues.values.map { |issue| issue.slice("number", "updatedAt", "body") }
 
     def issue(number)
       @read << number
@@ -31,7 +31,11 @@ class TriageScreeningTest < Minitest::Test
     def last_closed_issue_at = @closed_at
 
     def reference(number)
-      state, closed_as = closed[number] ? ["closed", (closed[number] == true) ? "completed" : closed[number]] : ["open", nil]
+      state, closed_as = if closed[number]
+        ["closed", (closed[number] == true) ? "completed" : closed[number]]
+      else
+        ["open", nil]
+      end
       {"number" => number, "kind" => "issue", "state" => state, "closedAs" => closed_as}.compact
     end
 
@@ -301,9 +305,49 @@ class TriageScreeningTest < Minitest::Test
     assert_equal "deferred", @state.assessment(2)[:status], "#1's own work is still under way"
 
     @state.active.clear
-    @state.backdate(2, 2 * 86_400)
     triage(roles, client).run
     assert_equal "ready", @state.assessment(2)[:status], "#1 stays open for its parts; its task is what counts"
+  end
+
+  def test_completed_parent_work_breaks_a_cached_wait_even_while_the_parent_stays_open
+    child = issue(2, body: "親 Issue: #1 (1/2)\n依存: #1\n<!-- ghwatch:split-part:x -->").merge("updatedAt" => "same")
+    @github.issues = {2 => child}
+    @state.save_assessment(2, status: "deferred", reason: "parent open", comment: nil,
+      signature: @github.issue_content_signature(child), issue_updated_at: "same")
+    parent = Ghwatch::Task.for_issue(1, branch: "b", worktree: nil, state: "done")
+    parent.pr_number = 40
+    @state.tasks = [parent]
+    def @github.reference(number)
+      return super unless number == 40
+
+      {"number" => 40, "state" => merged_at ? "merged" : "closed"}
+    end
+    client = Client.new(2 => ["deferred", 1.0])
+    roles = Roles.new { assessed([2], status: "ready") }
+    runner = triage(roles, client)
+    runner.run
+    assert_empty @state.started, "a closed, unmerged PR does not satisfy the dependency"
+    @github.merged_at = 1
+    runner.run
+    assert_empty client.calls
+    assert_includes roles.contexts.last, '"prState": "merged"'
+    assert_includes roles.contexts.last, '"pr": 40'
+    assert_includes roles.contexts.last, '"state": "open"'
+    assert_equal [2], @state.started
+  end
+
+  def test_parent_merge_does_not_release_a_sibling_dependency
+    @github.issues = {3 => issue(3, body: "Parent: #1 (part 2 of 2)\nDepends on: #1, #2\n<!-- ghwatch:split-part:x -->")}
+    parent = Ghwatch::Task.for_issue(1, branch: "b", worktree: nil, state: "done")
+    parent.pr_number = 40
+    @state.tasks = [parent]
+    def @github.reference(number)
+      (number == 40) ? {"number" => 40, "state" => "merged"} : super
+    end
+    roles = Roles.new { assessed([3], status: "ready") }
+    triage(roles, Client.new({})).run
+    assert_includes @state.assessment(3)[:reason], "waits for #2:"
+    assert_empty @state.started
   end
 
   def test_an_issue_open_again_after_a_pr_of_its_own_goes_to_the_splitter_first

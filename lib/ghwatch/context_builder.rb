@@ -405,7 +405,7 @@ module Ghwatch
     def compact_issue(issue)
       return issue unless issue.is_a?(Hash)
 
-      issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan").merge(
+      issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan", "parentWork").merge(
         "author" => login(issue["author"]),
         "authorIsMaintainer" => Github.found_issue?(issue) ? false : maintainer(issue["authorAssociation"]),
         "filedByGhwatch" => Github.found_issue?(issue) || nil,

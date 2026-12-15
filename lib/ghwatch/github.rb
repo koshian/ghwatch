@@ -130,7 +130,7 @@ module Ghwatch
     def open_issues(limit: 100)
       gh_json(
         "issue", "list", "--state", "open", "--limit", limit.to_s,
-        "--json", "number,title,updatedAt,url,labels,assignees,milestone"
+        "--json", "number,title,body,updatedAt,url,labels,assignees,milestone"
       ).sort_by { |issue| issue.fetch("number") }
     end
 
