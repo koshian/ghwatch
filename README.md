@@ -593,8 +593,8 @@ screenshots if they can, and otherwise asks a person what to do and files the mi
 as an issue. A maintainer's reply about how checks may be asked goes back to the reviewer,
 which writes the request again.
 
-Missing development-environment packages use reviewer `waiting_for_human_input` rather
-than worker rework or human testing. The PR request lists verified package names, their
+When a check requires a person to install a system package, the reviewer returns
+`waiting_for_human_input`. The PR request lists verified package names, their
 purpose, observed errors, a copyable apt installation command and verification steps.
 The human provisions the environment and replies on the PR; ghwatch then resumes review
 so the reviewer performs the blocked checks itself. ghwatch does not install OS packages.
@@ -864,9 +864,14 @@ without starting another agent and resumes the worker with job links even on fai
 A new head ends that wait. Diagnostic runs follow the same rules at merge time.
 
 For `waiting_for_human_input`, agents must identify the missing decision, information,
-access or setup and explain why automation cannot provide it. On upgrade, ghwatch
-revisits old worker questions containing recognized test commands when the PR is
-open and a final workflow is configured. A human reply takes precedence.
+access or setup and explain why automation cannot provide it. Before requesting
+`environment_setup`, agents are instructed to look up earlier successful checks,
+check project tools and caches beyond `PATH`, and try a temporary local install
+when permitted. If a command fails, they check its arguments, paths and initialization.
+They report what they tried, what failed and which step requires a person.
+
+On upgrade, ghwatch revisits old worker questions containing recognized test commands
+when the PR is open and a final workflow is configured. A human reply takes precedence.
 
 When an agent reports `no route to host`, `network is unreachable`, `EHOSTUNREACH`
 or `ENETUNREACH` in the `automation_limit` of an access or environment setup request,

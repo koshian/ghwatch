@@ -100,7 +100,7 @@ module Ghwatch
         available. The request needs the test build link, artifact name, startup instructions,
         exact steps and expected results, written for the reporter.
         If there is no source Issue, the request and reply belong on the PR instead.
-        Missing system packages are environment blockers: return waiting_for_human_input
+        If a check requires a person to install a system package, return waiting_for_human_input
         with the exact apt package names, their purpose, observed errors, a copyable install
         command and verification steps. Ask a human to provision the environment and reply
         on this PR; rerun the checks yourself afterward. Do not send package installation

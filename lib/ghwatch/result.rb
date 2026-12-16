@@ -48,6 +48,16 @@ module Ghwatch
       host") in automation_limit. ghwatch retries these access or environment_setup
       requests before asking a person. Omit resolved errors from automation_limit.
       Ask only for the missing decision, information, permission or setup.
+
+      Before requesting environment_setup, look for successful runs in project docs,
+      earlier issues and PRs. Reproduce those steps where possible. If a tool is
+      missing from PATH, check project tools and relevant caches. Where permitted,
+      try a temporary local install in the workspace. Do not install system packages.
+      If a command fails, verify its arguments, paths and required initialization
+      with a minimal example.
+      Request environment_setup only for a specific step that requires a person.
+      In automation_limit, describe what you tried, what failed and why you cannot
+      complete that step yourself.
     TEXT
 
     def validate_human_test(role, data)
@@ -452,15 +462,15 @@ module Ghwatch
         nothing since changes what is built (dependencies, features, build scripts), and
         name the commit they came from.
 
-        For development-environment blockers such as missing OS packages, use
+        If the check still requires installing an OS package, use
         waiting_for_human_input, not changes_requested or waiting_for_human_test. In body,
         list the exact apt package names for the detected Debian/Ubuntu system, explain
         what each supplies and the observed failure, and provide a copyable
         sudo apt install command for the human to run. Check project instructions and
         available package metadata; do not confuse an executable name with a package name
         or claim unverified dependencies are required. On other systems give the appropriate
-        package-manager instructions. Do not install system packages yourself. Include
-        post-install verification commands and ask the human to reply on this PR once ready;
+        package-manager instructions. Include post-install verification commands and
+        ask the human to reply on this PR once ready;
         ghwatch will resume the review and the reviewer will rerun the blocked checks.
 
         Before waiting_for_human_test, check the project's development and verification

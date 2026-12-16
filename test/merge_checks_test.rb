@@ -411,6 +411,19 @@ class MergeChecksTest < Minitest::Test
     assert_nil @task.human_marker
   end
 
+  def test_agents_check_local_options_before_requesting_environment_setup
+    %w[worker reviewer deep_reviewer finalizer splitter].each do |role|
+      contract = Ghwatch::Result.contract_for(role).split.join(" ")
+      assert_includes contract, "successful runs in project docs, earlier issues and PRs"
+      assert_includes contract, "missing from PATH, check project tools and relevant caches"
+      assert_includes contract, "Where permitted, try a temporary local install"
+      assert_includes contract, "Do not install system packages"
+      assert_includes contract, "verify its arguments, paths and required initialization"
+      assert_includes contract, "only for a specific step that requires a person"
+      assert_includes contract, "In automation_limit, describe what you tried, what failed"
+    end
+  end
+
   def test_questions_cannot_bypass_automation_checks
     data = {"status" => "waiting_for_human_input", "question" => "Please run cargo test"}
     assert_raises(Ghwatch::Result::ProtocolError) { Ghwatch::Result.validate_human_input(data) }
