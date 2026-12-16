@@ -194,6 +194,33 @@ class PrIdentityTest < Minitest::Test
     assert_equal [164], @reviewer.calls
   end
 
+  def test_unreachable_host_keeps_issue_work_in_its_current_phase
+    roles = Object.new
+    def roles.run(role, **)
+      data = {"status" => "waiting_for_human_input", "input_kind" => "access",
+              "automation_limit" => "connect: EHOSTUNREACH", "question" => "Restore access?", "comment" => "Restore access?"}
+      Ghwatch::RoleRunner::Outcome.new(success: true, role: role, runner: "test", model: "test",
+        data: data, error_kind: nil, error: nil, raw_output: "")
+    end
+    options = action_options.merge(roles: roles, context_builder: Ghwatch::ContextBuilder.new(config: @config),
+      log: Ghwatch::Log.new(StringIO.new))
+    [
+      ["splitting", Ghwatch::Actions::Splitter.new(**options)],
+      ["implementing", Ghwatch::Actions::Worker.new(**options, worktrees: nil, command: Ghwatch::Command.new)],
+      ["finalizing", Ghwatch::Actions::Finalizer.new(**options, worktrees: nil)]
+    ].each do |state, action|
+      task = Ghwatch::Task.for_issue(160, branch: "b", worktree: nil, state: state)
+      if state == "finalizing"
+        task.pr_number = 164
+        @github.pr = {"number" => 164, "state" => "MERGED", "mergedAt" => "2026-10-16T08:00:00Z"}
+      end
+      action.run(task)
+      assert_equal state, task.state
+      assert_in_delta Time.now.to_i + 60, task.retry_at, 2
+      assert_empty @github.comments
+    end
+  end
+
   def test_reconciliation_recovers_a_review_wait_without_a_retry_or_a_pr
     @task.transition_to("waiting_for_review")
     @engine.reconcile_all

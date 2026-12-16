@@ -43,6 +43,11 @@ module Ghwatch
 
         task.clear_retry
         data = outcome.data
+        if retry_unreachable_host?(task, data)
+          decide(task, "splitter", "failed")
+          return @state.save_task(task)
+        end
+
         case data["status"]
         when "split", "split_rest"
           if (reason = reject_split(issue, data))

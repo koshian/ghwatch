@@ -81,6 +81,48 @@ class TestBuildTest < Minitest::Test
 
   def span(minutes) = {"created_at" => "2026-10-28T01:00:00Z", "updated_at" => format("2026-10-28T01:%02d:00Z", minutes)}
 
+  def blocked_review(reason, kind: "access", role: "reviewer")
+    data = {"status" => "waiting_for_human_input", "input_kind" => kind,
+            "automation_limit" => reason, "body" => "Please restore access."}
+    @reviewer.send(:apply_result, @task, {"headRefOid" => "h"}, OpenStruct.new(data: data, role: role, signature: "codex"))
+  end
+
+  def test_unreachable_actions_retries_twice_across_restarts_then_asks_on_the_pr
+    %w[reviewer deep_reviewer].each do |role|
+      blocked_review("GitHub API が No route to hostで失敗", role: role)
+      @task = Ghwatch::Task.from_row(@task.to_row)
+      assert_equal "waiting_for_review", @task.state
+      assert_in_delta Time.now.to_i + 60, @task.retry_at, 2
+      assert_equal "review", @task.last_review_signature
+      refute @task.metadata.key?("reviewed_heads")
+      assert_nil @task.human_marker
+      assert_empty @human.asked
+      assert_empty @github.comments
+    end
+
+    blocked_review("connect: no route to host")
+    assert_equal "waiting_for_human_input", @task.state
+    assert_nil @task.retry_at
+    assert_equal [[:pull_request, "Please restore access."]], @human.asked
+  end
+
+  def test_recovery_hands_the_run_to_the_watcher_and_resets_the_retry_count
+    2.times { blocked_review("connect: network is unreachable", kind: "environment_setup") }
+    review
+    assert_equal "waiting_for_test_build", @task.state
+    assert_equal [42], @task.metadata.dig("test_build", "runs")
+    refute @task.metadata.key?("route_retries")
+    assert_empty @human.asked
+  end
+
+  def test_permission_errors_and_decisions_are_still_asked_immediately
+    blocked_review("HTTP 403: not allowed to dispatch workflows")
+    assert_equal "waiting_for_human_input", @task.state
+    @task.transition_to("waiting_for_review")
+    blocked_review("Should the app show No route to host?", kind: "decision")
+    assert_equal 2, @human.asked.size
+  end
+
   def test_the_request_waits_for_the_build_and_goes_out_with_its_links
     @github.history = [span(12), span(10), span(11)]
     review

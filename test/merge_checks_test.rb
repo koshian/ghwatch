@@ -135,6 +135,46 @@ class MergeChecksTest < Minitest::Test
     assert_equal 2, @github.comments.size
   end
 
+  def test_merge_connection_errors_use_the_task_retry_delay_before_asking
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    def @github.mergeable?(pr) = true
+    def @github.merge_pull_request(number, method:) = raise("dial tcp: no route to host")
+    state = OpenStruct.new(tasks: [@task])
+    def state.task(id) = tasks.first
+    def state.save_task(task) = tasks.replace([task])
+    engine = Ghwatch::TaskEngine.new(state: state, github: @github, config: @reviewer.instance_variable_get(:@config),
+      human_channel: @human, worker_action: nil, reviewer_action: @reviewer, finalizer_action: nil,
+      log: Ghwatch::Log.new(StringIO.new))
+    2.times do
+      @task.retry_at = 0
+      assert_equal 1, engine.run_due
+      assert_equal "ready_to_merge", @task.state
+      assert_in_delta Time.now.to_i + 600, @task.retry_at, 2
+      assert_empty @human.asked
+    end
+    @task.retry_at = 0
+    engine.run_due
+    assert_equal "waiting_for_human_input", @task.state
+    assert_includes @human.asked.fetch(0), "no route to host"
+  end
+
+  def test_unreachable_branch_update_is_not_recorded_as_started
+    @reviewer.instance_variable_get(:@config).final_checks_workflow = "ci.yml"
+    @github.no_dispatch = true
+    @github.pr["headRefName"] = "ghwatch/issue-4"
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    def @github.update_pull_request_branch(number, expected_head:)
+      updates << expected_head
+      raise "connect: ENETUNREACH" if updates.size == 1
+    end
+    assert_raises(RuntimeError) { @reviewer.attempt_merge(@task) }
+    refute @task.metadata.key?("final_checks_update")
+    @reviewer.attempt_merge(@task)
+    assert_equal ["h1", "h1"], @github.updates
+    assert_equal "h1", @task.metadata.dig("final_checks_update", "head")
+    assert_empty @human.asked
+  end
+
   def test_a_result_saying_the_pr_is_not_to_be_merged_labels_it
     @reviewer.send(:mark_no_merge, @task, {"no_merge" => true})
     @reviewer.send(:mark_no_merge, @task, {"no_merge" => false})

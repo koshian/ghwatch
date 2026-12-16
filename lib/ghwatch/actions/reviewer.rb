@@ -169,12 +169,15 @@ module Ghwatch
         begin
           @github.merge_pull_request(task.pr_number, method: @config.merge_method)
         rescue => e
+          # Let the task engine read the current PR again before another attempt.
+          raise if retry_route_error?(task, e.message)
           return "pr_changed" if e.message.include?("Pull Request is still a draft")
 
-          task.last_error = "merge refused: #{e.message}"
+          task.last_error = "merge failed: #{e.message}"
           ask_about_refused_merge(task, e.message)
           return "refused"
         end
+        task.metadata.delete("route_retries")
         task.last_error = nil
         "merged"
       end
@@ -279,12 +282,15 @@ module Ghwatch
         return "pending" if asked && asked["head"] == head && Time.now.to_i < asked["at"] + FINAL_CHECKS_START
 
         unless asked && asked["head"] == head
-          task.metadata["final_checks_update"] = {"head" => head, "at" => Time.now.to_i}
           begin
             @github.update_pull_request_branch(task.pr_number, expected_head: head)
+            task.metadata.delete("route_retries")
+            task.metadata["final_checks_update"] = {"head" => head, "at" => Time.now.to_i}
             @log.info("[#{task.id}] #{workflow} on PR ##{task.pr_number} cannot be started yet; merging its base in")
             return "pending"
           rescue => e
+            raise if retry_route_error?(task, e.message)
+
             @log.warn("[#{task.id}] could not update PR ##{task.pr_number} for the final checks: #{e.message}")
           end
         end
@@ -300,13 +306,13 @@ module Ghwatch
 
       def ask_about_refused_merge(task, message)
         body = <<~TEXT
-          This PR was approved and its required checks passed, but GitHub refused to merge it:
+          This PR was approved and its required checks passed, but the merge failed:
 
           ```
           #{message.strip}
           ```
 
-          Please resolve what blocks the merge (for example a required approval or branch protection) and reply here; the PR will be reviewed again and merged.
+          Please resolve the blocker and reply here so ghwatch can review the PR again.
         TEXT
         outcome = Struct.new(:signature).new("ghwatch")
         wait_for_human(task, body, outcome, kind: "human-question", target: :pull_request)
@@ -404,6 +410,7 @@ module Ghwatch
       def apply_result(task, pull_request, outcome, workspace: nil)
         role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
         data = with_found_issues(task, outcome.data, outcome)
+        data = data.merge("status" => "retry") if retry_unreachable_host?(task, data)
         return if handle_ci_result(task, pull_request, outcome, role, data)
 
         task.metadata.delete("test_build_failure")

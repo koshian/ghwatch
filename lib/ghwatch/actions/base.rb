@@ -37,6 +37,26 @@ module Ghwatch
         @state.save_task(task)
       end
 
+      ROUTE_RETRIES = 2
+      UNREACHABLE = /(?<![a-z])(?:no route to host|network is unreachable|EHOSTUNREACH|ENETUNREACH)(?![a-z])/i
+
+      # Only inspect the current blocker. A review may quote unrelated errors.
+      def retry_unreachable_host?(task, data)
+        if data["status"] == "waiting_for_human_input" && %w[access environment_setup].include?(data["input_kind"])
+          reason = data["automation_limit"]
+        end
+        retry_route_error?(task, reason)
+      end
+
+      def retry_route_error?(task, reason)
+        retries = task.metadata.delete("route_retries").to_i
+        return false unless UNREACHABLE.match?(reason) && retries < ROUTE_RETRIES
+
+        task.metadata["route_retries"] = retries + 1
+        @log.warn("[#{task.id}] host unreachable, scheduling retry #{retries + 1}/#{ROUTE_RETRIES}")
+        true
+      end
+
       def remember_outcome(task, outcome)
         task.attempts += 1
         task.last_model = outcome.signature

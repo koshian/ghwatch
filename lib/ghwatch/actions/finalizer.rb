@@ -54,6 +54,7 @@ module Ghwatch
 
       def apply_result(task, snapshot, outcome)
         data = outcome.data
+        return decide(task, "finalizer", "retry") if retry_unreachable_host?(task, data)
 
         case data["status"]
         when "done"

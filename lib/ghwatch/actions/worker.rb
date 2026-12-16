@@ -50,7 +50,9 @@ module Ghwatch
         end
 
         task.clear_retry
-        if no_op_continue?(task, snapshot, repository_before, outcome)
+        if retry_unreachable_host?(task, outcome.data)
+          decide(task, "worker", "failed")
+        elsif no_op_continue?(task, snapshot, repository_before, outcome)
           task.last_error = "worker returned continue without an observable repository or PR change"
           @log.warn("[#{task.id}] worker returned a no-op continue; scheduling retry")
           decide(task, "worker", "no_change")

@@ -863,6 +863,14 @@ access or setup and explain why automation cannot provide it. On upgrade, ghwatc
 revisits old worker questions containing recognized test commands when the PR is
 open and a final workflow is configured. A human reply takes precedence.
 
+When an agent reports `no route to host`, `network is unreachable`, `EHOSTUNREACH`
+or `ENETUNREACH` in the `automation_limit` of an access or environment setup request,
+ghwatch retries the task after `retry_after` up to twice before posting the question.
+The count survives restarts. The same limit applies to route errors when merging
+a PR or updating its branch to enable final checks. Each retry checks the current
+PR first. Reviewers check for a matching test build on the same
+commit and platform before dispatching another one.
+
 The finalizer refreshes these results after merge and sees earlier human test results.
 A failed workflow can still contain a successful job that resolves the issue.
 Reviewers and finalizers must describe the manual observation, why automation cannot

@@ -44,6 +44,9 @@ module Ghwatch
       status. Check available automation even when the host OS differs. For
       waiting_for_human_input include input_kind (decision, missing_information, access
       or environment_setup) and automation_limit (why you cannot obtain this yourself).
+      If a network route is unavailable, include the exact error (such as "no route to
+      host") in automation_limit. ghwatch retries these access or environment_setup
+      requests before asking a person. Omit resolved errors from automation_limit.
       Ask only for the missing decision, information, permission or setup.
     TEXT
 

@@ -123,8 +123,10 @@ module Ghwatch
         #{changes_since_review(task, pull_request, role)}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
-        human testing needs a test build of the current commit, use one already finished for
-        it, or start one and do not wait for it: put its run id in test_build_runs. ghwatch
+        human testing needs a test build, first check for a matching run for this commit
+        and platform, especially after a connection error. Reuse a queued or running build,
+        or a successful build with the required artifacts. Start one only if none fits. Put its
+        run id in test_build_runs and return without waiting. ghwatch
         waits for the build and posts your request once it is built, with links to the run
         and its artifacts; if it fails, the PR comes back to you. Do not return
         changes_requested for a missing build.
@@ -135,9 +137,7 @@ module Ghwatch
         Pull request: #{task.pr_number}
         #{rework_rounds(task)}#{review_only_note(task)}
 
-        Whether a person must test this change is your decision. The worker does not prepare
-        test builds or test requests: when a person must test, start the test build, wait for
-        it and write the request yourself.
+        Decide whether a person must test this change and write the request yourself.
 
         What the worker verified and what it thinks only a person can check (confirm against
         the current PR commit and project policy):
