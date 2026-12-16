@@ -285,7 +285,7 @@ class SplitterTest < Minitest::Test
     assert_match(/reason/, task.metadata["split_declined"])
   end
 
-  def nested_split
+  def nested_split(child: nil)
     def @github.issue(number)
       super.merge("body" => "親 Issue: #1 (1/2)\n<!-- ghwatch:split-part:child -->",
         "comments" => [{"body" => "- [x] #9 (size 5, #7 の後)\n<!-- ghwatch:split-plan:previous -->"}])
@@ -295,7 +295,9 @@ class SplitterTest < Minitest::Test
       [{"body" => "- [ ] #7\n- [ ] #8\n<!-- ghwatch:split-plan:parent -->"}]
     end
 
-    def @github.issue_scope(number)
+    @github.define_singleton_method(:issue_scope) do |number|
+      next child if number == 9 && child
+
       {"number" => number, "title" => {1 => "Performance", 8 => "Report", 9 => "Settings"}.fetch(number),
        "body" => "Existing scope of ##{number}"}
     end
@@ -313,6 +315,27 @@ class SplitterTest < Minitest::Test
       assert task.metadata["split_declined"]
     end
     [1, 8, 9].each { |number| assert_includes @roles.contexts.first, "Existing scope of ##{number}" }
+  end
+
+  def dependent_child(state)
+    {"number" => 9, "state" => state, "title" => "Settings",
+     "body" => "親 Issue: #7\n依存: [#7](url)\n<!-- ghwatch:split-part:x -->"}
+  end
+
+  def test_an_open_child_depending_on_the_kept_work_prevents_narrowing_it_again
+    proposal = nested_split(child: dependent_child("open"))
+    splitter(proposal).run(working_task(state: "continuing", pr: nil))
+    assert_equal "continuing", task.state
+    assert_includes task.metadata["split_declined"], "#9"
+    assert_empty @github.created
+    assert_empty @github.comments
+    assert_empty @roles.roles
+  end
+
+  def test_a_closed_child_no_longer_needs_the_kept_work
+    proposal = nested_split(child: dependent_child("closed"))
+    splitter(proposal).run(working_task)
+    assert_equal 2, @github.created.size
   end
 
   def test_a_further_split_carries_the_old_parts_and_dependencies_into_the_new_plan

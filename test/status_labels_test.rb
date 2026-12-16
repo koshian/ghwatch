@@ -55,6 +55,10 @@ class StatusLabelsTest < Minitest::Test
       task.state = "waiting_for_human_test"
       state.save_task(task)
       assert_equal [7, "ghwatch:waiting-for-human-test"], github.calls.last
+      task.state = Ghwatch::Task::SPLIT_WAIT
+      task.pr_number = 9
+      state.save_task(task)
+      assert_equal [[7, "ghwatch:waiting-for-split-dependencies"], [9, "ghwatch:waiting-for-split-dependencies"]], github.calls.last(2)
     end
   end
 

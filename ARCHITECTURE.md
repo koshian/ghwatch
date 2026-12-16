@@ -16,8 +16,9 @@ still missing. When code and document disagree, decide which is wrong and fix on
   what it was based on (PR head, checks, comments, human replies). An agent runs again
   only when that basis has changed, or when a retry after a failure is due. The poll
   timer exists to look at GitHub, which is cheap, not to rerun agents.
-- **Leaving a state cleans up after it.** Leaving a human wait always clears its marker,
-  conversation and resume state, whatever the reason for leaving.
+- **Leaving a state cleans up after it.** Leaving a human wait clears its marker
+  and conversation. A pending split dependency keeps the interrupted state until
+  the task can resume.
 - **Every decision and transition is logged.**
 
 ## States
@@ -31,6 +32,7 @@ still missing. When code and document disagree, decide which is wrong and fix on
 | `checking_test_result` | A person answered the reviewer's test request | test judge |
 | `ready_to_merge` | Approved; waiting for checks and the merge | merge step |
 | `waiting_for_human_input` | Waiting for a person's reply | nothing |
+| `waiting_for_split_dependencies` | Reply saved, waiting for the issue's declared prerequisites | checked each poll |
 | `waiting_for_human_test` | Waiting for a person's test result | nothing |
 | `finalizing` | Merged; finishing the issue | finalizer |
 | `done` | Finished | nothing |
@@ -38,6 +40,8 @@ still missing. When code and document disagree, decide which is wrong and fix on
 "Worker states" are `implementing`, `continuing` and `changes_requested`. A human wait is
 "from work" when the worker or reviewer asked (resume state is a worker or review state),
 and "from the finalizer" when the finalizer asked (resume state is `finalizing`).
+The work wait also covers a saved reply pending split dependencies. A push or
+failed check cannot release that wait while a prerequisite is outstanding.
 
 ## Diagrams
 
@@ -75,6 +79,8 @@ stateDiagram-v2
     ready_to_merge --> waiting_for_human_input: merge refused
 
     waiting_for_human_input --> waiting_for_review: reply (resume) / pushed
+    waiting_for_human_input --> waiting_for_split_dependencies: reply with pending prerequisites
+    waiting_for_split_dependencies --> implementing: prerequisites resolved (resume interrupted state)
     waiting_for_human_test --> checking_test_result: reply (asked by reviewer)
     waiting_for_human_test --> waiting_for_review: PR changes pushed
     checking_test_result --> ready_to_merge: test passed
@@ -149,6 +155,7 @@ stateDiagram-v2
         direction TB
         waiting_for_human_input
         waiting_for_human_test
+        waiting_for_human_input --> waiting_for_split_dependencies: reply with pending prerequisites
     }
     state "Wait from the finalizer" as wait_final {
         direction TB
@@ -323,6 +330,8 @@ the first one with a rule for the task's group is applied.
 | Conflict with the base | — | unchanged; run now; only when newly observed | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | — | — | — |
 | Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | — | `waiting_for_review`; send failed checks to review; run now; once per PR head | `waiting_for_review`; clear the wait; send failed checks to review; run now; once per PR head | — | — |
 | Someone pushed to the PR | — | unchanged; run now | unchanged; run now | — | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
+| A person replied but a split dependency is pending | — | — | — | — | — | — | — | `waiting_for_split_dependencies`; clear the question but keep the interrupted state; reset the rework and `continue` counts; give the answer to the next runs; wait for an event | — | — |
+| The split dependencies are resolved after a reply | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
 | A person replied after the question (PR or issue) | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
 | Reclassify an earlier escalation for failed checks | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; discard the unclassified CI escalation; run now | — | — |
 | Resume review after a draft blocked an earlier merge | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; forget the last review; restore the reviewed draft handoff; run now | — | — |

@@ -32,6 +32,11 @@ module Ghwatch
           return decline(task, "The parent plan could not be checked.")
         end
         issue = issue.merge("relatedIssues" => related_issues(issue))
+        # An existing child can start as soon as the retained PR merges.
+        # Narrowing that PR again could move its prerequisite to a new part.
+        if (child = dependent_child(issue))
+          return decline(task, "Keep the work that open child ##{child["number"]} depends on in this PR.")
+        end
         pull_request = (during_work?(task) && task.pr_number) ? @github.pull_request(task.pr_number) : nil
         context = @context_builder.splitter(task: task, issue: issue, estimate: @state.estimate(task.issue_number),
           pull_request: pull_request, categories: category_list)
@@ -76,6 +81,13 @@ module Ghwatch
 
       def existing_parts(issue)
         Github.split_plan_items(Github.split_plan(issue["comments"]))
+      end
+
+      def dependent_child(issue)
+        children = existing_parts(issue)
+        issue.fetch("relatedIssues").find do |item|
+          children.key?(item["number"]) && item["state"] != "closed" && Github.split_dependencies(item).include?(issue["number"])
+        end
       end
 
       # The parent's checklist gives numbers, but only the issue bodies

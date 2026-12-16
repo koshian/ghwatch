@@ -9,6 +9,7 @@ module Ghwatch
     HUMAN_STATES = %w[waiting_for_human_input waiting_for_human_test].freeze
     # Before any work: the splitter decides how to cut a large issue.
     SPLITTING = "splitting"
+    SPLIT_WAIT = "waiting_for_split_dependencies"
     TERMINAL_STATES = %w[done].freeze
 
     ATTRIBUTES = %i[

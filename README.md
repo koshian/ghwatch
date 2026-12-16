@@ -415,8 +415,14 @@ agent
   -> ghwatch posts an Issue comment
   -> human replies on the Issue
   -> ghwatch detects a later non-ghwatch comment
+  -> ghwatch rechecks the split dependencies in the current issue body
   -> the durable task resumes
 ```
+
+If a dependency is still pending, ghwatch saves the answer and marks the task
+`ghwatch:waiting-for-split-dependencies`. It checks again each poll without using
+a worker slot. When the dependency is resolved or removed, work resumes with the
+saved reply. The retained work on a parent does not wait for its own checklist.
 
 Real-person verification uses the separate `waiting_for_human_test` state.
 
@@ -452,6 +458,7 @@ continuing
 waiting_for_review
 waiting_for_re_review
 waiting_for_human_input
+waiting_for_split_dependencies
 waiting_for_human_test
 checking_test_result
 ready_to_merge
@@ -769,7 +776,11 @@ Time spent alone is insufficient. For a child or a further split, the splitter m
 identify unexpected substantial work and compare its scope with the parent, siblings
 and existing children. ghwatch checks that the comparison cites each related issue
 and rejects repeated titles before filing any parts. The splitter judges overlap
-between differently worded proposals. Unrelated findings follow the separate
+between differently worded proposals. If an open child explicitly depends on the
+work its parent kept, ghwatch declines to split that work again. The child may
+need anything in that PR, and moving it to a new part could start the child too
+early. Independent or closed children do not prevent a further split.
+Unrelated findings follow the separate
 issue-reporting process.
 
 The splitter decides what the work under way keeps and files the rest as parts.

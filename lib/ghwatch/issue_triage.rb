@@ -35,7 +35,7 @@ module Ghwatch
       # long as ghwatch does.
       remove_instance_variable(:@last_resolved_at) if defined?(@last_resolved_at)
       @done_at = nil
-      @parent_work = {}
+      @dependencies = SplitDependencies.new(state: @state, github: @github, log: @log)
       note_milestones
       candidates = candidate_issues
       return if candidates.empty?
@@ -60,13 +60,13 @@ module Ghwatch
       return start_issues(ready_numbers(unchanged, previous).first(available_slots)) if changed.empty?
 
       @log.info("triage: #{changed.size} changed issue(s); #{unchanged.size} kept as assessed")
-      references = IssueReferences.new(lookup: ->(number) { @github.reference(number) }, log: @log)
+      references = @dependencies.references
       changed = close_finished_splits(changed, references)
       changed = screen(changed, previous, references)
 
       unless changed.empty?
         context = @context_builder.triage(
-          candidates: changed.map { |issue| issue.merge("referenced" => references.for(issue), "parentWork" => parent_work(issue)) },
+          candidates: changed.map { |issue| issue.merge("referenced" => references.for(issue), "parentWork" => @dependencies.parent_work(issue)) },
           previous_assessments: changed.to_h { |issue| [issue["number"], previous[issue["number"]]] },
           categories: @categories&.list
         )
@@ -94,38 +94,13 @@ module Ghwatch
       current?(issue["number"], previous)
     end
 
-    # A mid-work split leaves the parent open to track its children. Its
-    # retained work can finish without changing the child's updatedAt.
-    def parent_work(issue)
-      parent = Github.split_parent(issue)
-      return unless parent && Github.split_dependencies(issue).include?(parent)
-
-      @parent_work ||= {}
-      @parent_work[parent] ||= begin
-        task = @state.task_for_issue(parent) || @state.tasks.select { |t| t.issue_number == parent && t.done? }
-          .max_by { |t| t.metadata["state_since"].to_i }
-        work = {"parent" => parent, "taskState" => task&.state || "unknown", "pr" => task&.pr_number}.compact
-        if task&.done? && task.pr_number
-          work["prState"] = parent_pr_state(task.pr_number)
-        end
-        work
-      end
-    end
-
-    def parent_pr_state(number)
-      @github.reference(number).fetch("state")
-    rescue => e
-      @log.warn("could not verify parent PR ##{number}: #{e.message}")
-      "unknown"
-    end
-
     # A dependency can close or reopen without changing the child's updatedAt.
     # The open list is capped, so use it only to expire cached assessments.
     def dependency_suffix(issue)
       dependencies = Github.split_dependencies(issue)
       return "" if dependencies.empty?
 
-      ":#{JSON.generate([parent_work(issue), dependencies & @open_issue_numbers])}"
+      ":#{JSON.generate([@dependencies.parent_work(issue), dependencies & @open_issue_numbers])}"
     end
 
     def assessment_signature(issue)
@@ -216,7 +191,7 @@ module Ghwatch
       # An open tracker can mislead screening even after every dependency
       # finished, including before the last assessment.
       fresh = issues.reject do |issue|
-        next true if parent_work(issue) || before_milestones?(previous[issue["number"]])
+        next true if @dependencies.parent_work(issue) || before_milestones?(previous[issue["number"]])
 
         dependencies = Github.split_dependencies(issue)
         dependencies.any? && (dependencies - completed_numbers(references.for(issue))).empty?
@@ -408,27 +383,11 @@ module Ghwatch
 
     def japanese? = @config.respond_to?(:human_language) && @config.human_language.to_s.start_with?("ja")
 
-    # A split issue waits for its parts, and a part for the parts it depends
-    # on, as their issues say now. A part that depends on its parent waits
-    # for the work the parent kept, which is its task, not the issue (that
-    # stays open for the parts). Returns them, or nil.
     def split_wait(issue, references)
-      return nil unless references
+      return unless references
 
-      waits = (split_parts(issue) + Github.split_dependencies(issue)).uniq
-      return nil if waits.empty?
-
-      work = parent_work(issue)
-      states = references.for(issue).to_h { |item| [item["number"], item["state"]] }
-      open = waits.select do |number|
-        if work && number == work["parent"]
-          @state.task_for_issue(number) ||
-            (work["prState"] && work["prState"] != "merged" && states.fetch(number, "open") == "open")
-        else
-          states.fetch(number, "open") == "open"
-        end
-      end
-      open.empty? ? nil : open.map { |number| "##{number}" }.join(", ")
+      pending = @dependencies.pending(issue, parts: split_parts(issue))
+      pending.map { |number| "##{number}" }.join(", ") unless pending.empty?
     end
 
     # A model's word alone does not close an issue: everything it mentions

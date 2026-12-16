@@ -195,7 +195,9 @@ module Ghwatch
     def reconcile_now(task)
       snapshot = TaskSnapshot.capture(task: task, github: @github)
       mark_review_only(task, snapshot.pull_request)
-      @machine.react(task, @observer.events(task, snapshot))
+      events = @observer.events(task, snapshot)
+      check_split_dependencies(task, snapshot.issue, events)
+      @machine.react(task, events)
       release_for_human_wait(task) if task.waiting_for_human?
       release_idle_build(task)
       # A review wait with nothing scheduled would never be looked at again;
@@ -212,6 +214,29 @@ module Ghwatch
       task.last_error = e.message
       task.schedule_retry(after: @config.retry_after)
       @state.save_task(task)
+    end
+
+    # The issue may have acquired a prerequisite while a person was answering.
+    # Re-read it each poll so a corrected dependency can also release the task.
+    def check_split_dependencies(task, issue, events)
+      waiting = task.state == Task::SPLIT_WAIT
+      answered = events["reply"] && task.state == "waiting_for_human_input" && task.metadata["resume_state"] != "finalizing"
+      return unless waiting || answered
+      return unless issue && !task.metadata["external_pr"]
+
+      pending = SplitDependencies.new(state: @state, github: @github, log: @log).pending(issue)
+      if pending.empty?
+        events["split_ready"] = {} if waiting
+      else
+        # A new PR head normally interrupts a human wait. It cannot satisfy
+        # a dependency, but closing, merging and handing off still take priority.
+        events.delete("checks_failed")
+        events.delete("pushed")
+        return if waiting
+
+        @log.info("[#{task.id}] reply received, waiting for #{pending.map { |n| "##{n}" }.join(", ")}")
+        events["split_blocked"] = events.delete("reply")
+      end
     end
 
     # A PR ghwatch did not open is only reviewed when someone else wrote it:
@@ -262,7 +287,7 @@ module Ghwatch
     end
 
     def action_due?(task)
-      return false if task.waiting_for_human? || task.state == TestBuildWatcher::STATE
+      return false if task.waiting_for_human? || task.state == TestBuildWatcher::STATE || task.state == Task::SPLIT_WAIT
       return true if task.retry_at.nil? && %w[implementing changes_requested continuing finalizing].include?(task.state)
 
       task.retry_due?

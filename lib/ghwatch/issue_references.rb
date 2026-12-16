@@ -28,6 +28,10 @@ module Ghwatch
       tasks = text.each_line.grep(TASK_ITEM).join
       numbers = (tasks.scan(MENTION).flatten.map(&:to_i) | Github.split_dependencies(issue) |
         text.scan(MENTION).flatten.map(&:to_i)) - [issue["number"]]
+      for_numbers(numbers)
+    end
+
+    def for_numbers(numbers)
       numbers.first(MAX).filter_map do |number|
         @cache.fetch(number) { @cache[number] = lookup(number) }
       end

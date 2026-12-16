@@ -29,6 +29,8 @@ class PrWorkTest < Minitest::Test
     def save_task(task) = task
 
     def task(id) = tasks.find { |task| task.id == id }
+
+    def task_for_issue(number) = tasks.find { |task| task.issue_number == number && !task.done? }
   end
 
   class Action
@@ -71,6 +73,86 @@ class PrWorkTest < Minitest::Test
       human_channel: OpenStruct.new(reply_received?: false),
       config: OpenStruct.new(retry_after: 60), log: Ghwatch::Log.new(ENV["DEBUG_LOG"] ? $stdout : StringIO.new)
     )
+  end
+
+  def answered_part
+    task = Ghwatch::Task.for_issue(3, branch: "b", worktree: nil, state: "waiting_for_human_input")
+    task.human_marker = "<!-- ghwatch:human-question:x -->"
+    task.metadata["resume_state"] = "continuing"
+    github = Github.new([])
+    issue = {"number" => 3, "state" => "OPEN", "body" => "親 Issue: #1\n依存: #2\n<!-- ghwatch:split-part:x -->",
+             "comments" => [{"id" => 1, "body" => task.human_marker}, {"id" => 2, "body" => "Use the same crate."}]}
+    github.define_singleton_method(:issue) { |number| issue }
+    [task, github, issue]
+  end
+
+  def test_reply_waits_for_the_current_sibling_dependency_and_survives_a_restart
+    task, github, issue = answered_part
+    state = "open"
+    github.define_singleton_method(:reference) { |number| {"number" => number, "state" => state} }
+    runner = engine([task], github: github, worker: nil)
+    runner.reconcile_all
+    assert_equal "waiting_for_split_dependencies", task.state
+    assert_nil task.human_marker
+    refute task.uses_worker_slot?
+    refute runner.due?
+    assert_equal 0, runner.run_due
+
+    task = Ghwatch::Task.from_row(task.to_row)
+    issue["comments"].clear
+    runner = engine([task], github: github, worker: nil)
+    runner.reconcile_all
+    refute runner.due?
+    state = "closed"
+    runner.reconcile_all
+    assert_equal "continuing", task.state
+    assert runner.due?(lane: :worker)
+    assert_equal "Use the same crate.", task.metadata.dig("human_answer", "replies", 0, "body")
+    refute task.metadata.key?("resume_state")
+  end
+
+  def test_reply_checks_parent_work_and_does_not_wait_for_the_parts_own_children
+    task, github, issue = answered_part
+    issue["body"] = "Parent: #1\nDepends on: #1\n<!-- ghwatch:split-part:x -->"
+    issue["comments"] << {"id" => 3, "body" => "- [ ] #4\n<!-- ghwatch:split-plan:y -->"}
+    parent = Ghwatch::Task.for_issue(1, branch: "a", worktree: nil, state: "done")
+    parent.pr_number = 40
+    pr_state = "closed"
+    github.define_singleton_method(:reference) { |number| {"number" => number, "state" => (number == 40) ? pr_state : "open"} }
+    runner = engine([task, parent], github: github, worker: nil)
+    runner.reconcile_all
+    refute runner.due?
+    pr_state = "merged"
+    runner.reconcile_all
+    assert_equal "continuing", task.state
+  end
+
+  def test_unreadable_dependency_waits_until_removed_from_the_issue
+    task, github, issue = answered_part
+    def github.reference(number) = raise("HTTP 503")
+    runner = engine([task], github: github, worker: nil)
+    runner.reconcile_all
+    assert_equal "waiting_for_split_dependencies", task.state
+    issue["body"] = "Parent: #1\n<!-- ghwatch:split-part:x -->"
+    runner.reconcile_all
+    assert_equal "continuing", task.state
+  end
+
+  def test_a_push_does_not_bypass_a_split_wait_but_closing_the_issue_still_ends_it
+    task, github, issue = answered_part
+    task.pr_number = 10
+    github.prs[10] = pr(10)
+    def github.reference(number) = {"number" => number, "state" => "open"}
+    runner = engine([task], github: github, worker: nil)
+    runner.reconcile_all
+    github.prs[10]["headRefOid"] = "new"
+    runner.reconcile_all
+    assert_equal "waiting_for_split_dependencies", task.state
+    refute runner.due?
+    issue["state"] = "CLOSED"
+    def github.close_pull_request(number, comment:) = nil
+    runner.reconcile_all
+    assert_equal "done", task.state
   end
 
   def test_failed_checks_end_a_human_wait_or_a_merge_wait_once_per_head

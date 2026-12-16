@@ -2,7 +2,7 @@
 
 module Ghwatch
   class StatusLabels
-    STATES = ([Task::SPLITTING] + Task::WORKER_STATES + Task::REVIEW_STATES + Task::HUMAN_STATES + ["finalizing", "done"]).freeze
+    STATES = ([Task::SPLITTING, Task::SPLIT_WAIT] + Task::WORKER_STATES + Task::REVIEW_STATES + Task::HUMAN_STATES + ["finalizing", "done"]).freeze
     LABELS = STATES.to_h { |state| [state, "ghwatch:#{state.tr("_", "-")}"] }.freeze
     # The label a PR carries for each task state, from the same set as issues.
     # Merged or closed PRs (finalizing, done) carry none.
@@ -12,6 +12,7 @@ module Ghwatch
       "changes_requested" => "changes_requested",
       "waiting_for_review" => "waiting_for_review",
       "waiting_for_dependency" => "waiting_for_dependency",
+      Task::SPLIT_WAIT => Task::SPLIT_WAIT,
       "waiting_for_test_build" => "waiting_for_test_build",
       "checking_test_result" => "checking_test_result",
       "ready_to_merge" => "ready_to_merge",

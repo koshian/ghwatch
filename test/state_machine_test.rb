@@ -71,6 +71,8 @@ class StateMachineTest < Minitest::Test
     "checks_failed" => {worker: "same", merge: "waiting_for_review", wait_work: "waiting_for_review"},
     "pushed" => {worker: "same", review: "same", checking: "waiting_for_review", build: "waiting_for_review", merge: "waiting_for_review",
                  wait_work: "waiting_for_review"},
+    "split_blocked" => {wait_work: "waiting_for_split_dependencies"},
+    "split_ready" => {wait_work: "waiting_for_review"},
     "reply" => {wait_work: "waiting_for_review", wait_final: "finalizing"},
     "old_ci_wait" => {wait_work: "waiting_for_review"},
     "draft_refused" => {wait_work: "waiting_for_review"},

@@ -75,6 +75,7 @@ module Ghwatch
       no_retry: "wait for an event",
       start_wait: "start waiting",
       remember_answer: "give the answer to the next runs",
+      clear_question: "clear the question but keep the interrupted state",
       clear_wait: "clear the wait",
       reset_review: "forget the last review",
       forget_pr: "forget the PR (tasks with an issue)",
@@ -324,6 +325,12 @@ module Ghwatch
         merge: rule("waiting_for_review", :run_now),
         wait_work: rule("waiting_for_review", :clear_wait, :run_now, guard: :changes_pr)
       }],
+      ["split_blocked", "A person replied but a split dependency is pending", {
+        wait_work: rule(Task::SPLIT_WAIT, :clear_question, :reset_rounds, :remember_answer, :no_retry)
+      }],
+      ["split_ready", "The split dependencies are resolved after a reply", {
+        wait_work: rule(:resume, :clear_wait, :run_now)
+      }],
       ["reply", "A person replied after the question (PR or issue)", {
         wait_work: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now),
         wait_final: rule(:resume, :clear_wait, :reset_rounds, :remember_answer, :run_now)
@@ -363,6 +370,7 @@ module Ghwatch
       when "waiting_for_test_build" then :build
       when "checking_test_result" then :checking
       when "ready_to_merge" then :merge
+      when Task::SPLIT_WAIT then :wait_work
       when *Task::HUMAN_STATES
         (task.metadata["resume_state"] == "finalizing") ? :wait_final : :wait_work
       when "finalizing" then :finalizing
@@ -605,10 +613,10 @@ module Ghwatch
         task.retry_at = nil
       when :remember_answer
         task.metadata["human_answer"] = {"question" => context[:question], "replies" => context[:replies]}
-      when :clear_wait
+      when :clear_wait, :clear_question
         task.human_marker = nil
         task.metadata.delete("human_conversation_number")
-        task.metadata.delete("resume_state")
+        task.metadata.delete("resume_state") if effect == :clear_wait
       when :reset_review then task.last_review_signature = nil
       when :forget_pr
         # A task without an issue ends with its PR; keep the number on record.
