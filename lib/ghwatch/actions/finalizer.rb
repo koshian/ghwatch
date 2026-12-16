@@ -95,10 +95,14 @@ module Ghwatch
 
       # A split issue closes with its parts, not with its own PR.
       def open_parts(issue)
-        Github.split_plan_parts(Github.split_plan(issue["comments"])).select { |number| @github.reference(number)["state"] == "open" }
+        parts = Github.split_plan_parts(Github.split_plan(issue["comments"]))
+        parts.reject do |number|
+          ref = @github.reference(number)
+          ref["state"] == "closed" && ref["closedAs"] == "completed"
+        end
       rescue => e
         @log.warn("[issue-#{issue["number"]}] could not read the state of its parts: #{e.message}")
-        []
+        parts
       end
 
       # Once the issue is closed, how big its work turned out to be, next to

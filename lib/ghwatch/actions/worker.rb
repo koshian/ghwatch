@@ -297,7 +297,7 @@ module Ghwatch
           "The splitter judged that this issue is one PR's work after all: #{declined} " \
             "Do not return needs_split again unless the issue's scope has changed."
         elsif (overrun = Estimates.overrun(@state.estimate(task.issue_number)))
-          "#{overrun} If what is left is better done as separate issues, return needs_split."
+          "#{overrun} Time alone does not justify a split. Prefer finishing this PR."
         end
       rescue => e
         @log.warn("[#{task.id}] could not read the estimate: #{e.message}")

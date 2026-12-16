@@ -16,7 +16,7 @@ module Ghwatch
     SPLIT_PLAN_KIND = "split-plan"
     SPLIT_PART_KIND = "split-part"
     # Lines in a part's body; either language is read.
-    PARENT_LINE = /^(?:Parent|親 Issue):\s*#(\d+)/
+    PARENT_LINE = /^(?:Parent|親 Issue):\s*\[?#(\d+)/
     DEPENDS_LINE = /^(?:Depends on|依存):\s*(.+)$/
 
     def initialize(project:, command:, log: Log.new)
@@ -86,16 +86,34 @@ module Ghwatch
       line.scan(/#(\d+)/).flatten.map(&:to_i)
     end
 
-    # The newest split plan among an issue's comments, or nil.
+    # Older versions posted only the additions on each split. Recover the
+    # missing rows until a complete, editable plan replaces that history.
+    FULL_PLAN = "<!-- ghwatch:full-plan -->"
+
     def self.split_plan(comments)
-      Array(comments).reverse.find { |comment| comment["body"].to_s.include?("#{MARKER_PREFIX}#{SPLIT_PLAN_KIND}:") }
+      plans = Array(comments).select { |comment| comment["body"].to_s.include?("#{MARKER_PREFIX}#{SPLIT_PLAN_KIND}:") }
+      latest = plans.pop or return
+      return latest if plans.empty? || latest["body"].include?(FULL_PLAN)
+
+      rows = split_plan_items(latest)
+      plans.reverse_each do |plan|
+        split_plan_items(plan).each { |number, line| rows[number] ||= line }
+        break if plan["body"].include?(FULL_PLAN)
+      end
+      missing = rows.except(*split_plan_parts(latest))
+      return latest if missing.empty?
+
+      latest.merge("body" => [latest["body"], *missing.values].join("\n"))
     end
 
-    # The parts a split plan lists, as its task list items.
-    def self.split_plan_parts(comment)
-      comment.to_h.fetch("body", "").to_s.each_line.grep(IssueReferences::TASK_ITEM)
-        .filter_map { |line| line[/#(\d+)/, 1]&.to_i }.uniq
+    def self.split_plan_items(comment)
+      comment.to_h["body"].to_s.each_line.grep(IssueReferences::TASK_ITEM).each_with_object({}) do |line, rows|
+        number = line[/#(\d+)/, 1]
+        rows[number.to_i] = line.chomp if number
+      end
     end
+
+    def self.split_plan_parts(comment) = split_plan_items(comment).keys
 
     def self.hands_off?(item, viewer:)
       return false unless item.is_a?(Hash)
@@ -146,6 +164,11 @@ module Ghwatch
         "authorAssociation" => gh_api("repos/#{repo_name}/issues/#{number}")["author_association"],
         "comments" => issue_comments(number)
       )
+    end
+
+    # Only the scope is needed to check for work already assigned elsewhere.
+    def issue_scope(number)
+      gh_api("repos/#{repo_name}/issues/#{number}").slice("number", "title", "body", "state")
     end
 
     # The current state of an issue or PR another issue mentions as #N.

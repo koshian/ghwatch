@@ -713,8 +713,8 @@ Triage estimates how much work each issue with work left takes, all its PRs toge
 developer would spend it, on 1, 2, 3, 5, 8 and 13: 1 is done right away, 5 takes about half a
 day (5 to 6 hours), and 13 is too large for one PR. The numbers between them are kept for when
 it cannot choose. The estimate goes on the issue as a `size:N` label; a maintainer may change
-the label, and triage keeps it unless the issue's scope changes. A 13 is always split (see
-below).
+the label, and triage keeps it unless the issue's scope changes. A top-level issue estimated
+at 13 goes to the splitter for review.
 
 An issue keeps the estimate it was first started with. ghwatch adds up the time each agent
 role spent on it and the PRs it took, across all of them. When the finalizer closes the issue,
@@ -726,10 +726,11 @@ in the state database's `estimates` table.
 
 ### Splitting issues
 
-Triage decides whether an issue is better done as several PRs: when it falls into parts that
-can each be merged and checked on their own. Size does not decide it alone, but a 13 is always
-split. Such an issue is assessed `split` (labelled `ghwatch:needs-split`), and its task starts
-in `splitting` instead of with the worker.
+ghwatch prefers one PR per issue, including size 8. Triage recommends a split for a
+top-level issue at size 13 or when there is a concrete benefit to merging and verifying
+changes separately. Such an issue is assessed `split` (labelled `ghwatch:needs-split`),
+and its task starts in `splitting`. A child issue goes directly to the worker once ready,
+even at size 13 or after a previous PR.
 
 How to cut it is the reviewer's decision, since it reviews the parts: the `splitter` role
 runs with the reviewer's models (configure `[roles.splitter]` to change them) and reads the
@@ -740,21 +741,28 @@ and the lines `Parent: #N` and, for a part that needs an earlier one merged firs
 `Depends on: #M` (`親 Issue:` and `依存:` in Japanese). The parts are linked as sub-issues of
 the parent, and the plan is posted on the parent as a task list.
 
-The plan and the parts are kept on GitHub only, and can be edited there: the worker and
-reviewer of a part are given the parent's plan as it reads at the time. Triage starts a part
+The plan and the parts can be edited on GitHub. The worker and reviewer see the current
+parent plan. Each new plan includes the earlier checklist entries and dependencies.
+For older plans posted in fragments, ghwatch reads the combined checklist until a new
+complete plan is posted. Editing that complete plan replaces the earlier list.
+Triage starts a part
 once what it depends on is closed, keeps the parent deferred while a part in the plan is open,
 and closes it itself, without asking a model, once they are all completed. A parent is never
 worked on again: when a part is closed as not planned, it stays deferred until a maintainer
 replies on it or edits the plan. The parent's estimate is labelled
 `estimate:split`; each part is estimated and judged on its own.
 
-An issue can also be split during the work. The worker returns `needs_split` when the issue
-turns out to be more than one PR can hold, and the reviewer returns `split` when a PR does a
-good part of an issue too large for one PR (not for a PR ghwatch only reviews). The worker is
-told to consider it once the agents' time on the issue exceeds what a developer would spend
-on its estimated size (1, 2, 3, 6, 12 and 24 hours for 1, 2, 3, 5, 8 and 13). Either way the
-task goes to `splitting`, and the splitter decides what the work under way keeps and files
-the rest as parts; a part can wait for the kept work (`Depends on: #parent`), and triage starts
+During implementation or review, the worker can return `needs_split` or the reviewer
+can return `split` on ghwatch's own PR. Both must explain why separate PRs are needed.
+Time spent alone is insufficient. For a child or a further split, the splitter must
+identify unexpected substantial work and compare its scope with the parent, siblings
+and existing children. ghwatch checks that the comparison cites each related issue
+and rejects repeated titles before filing any parts. The splitter judges overlap
+between differently worded proposals. Unrelated findings follow the separate
+issue-reporting process.
+
+The splitter decides what the work under way keeps and files the rest as parts.
+A part can wait for the kept work (`Depends on: #parent`), and triage starts
 it once the parent's task is finished and its PR has merged. The parent issue itself stays
 open for its children. Triage passes the parent's task and PR state to the model and
 rechecks the child when either changes, even when the child issue hasn't been edited.
@@ -763,8 +771,8 @@ on the parent with the plan.
 The worker then narrows the PR to that part, or, when the PR already does just that, it is
 reviewed again as it is. When the splitter keeps the issue whole, the work goes on where it
 was, and the worker and reviewer are told not to ask again. The finalizer does not close the
-parent when its own PR merges; it waits for the parts like any split issue. An issue that is
-open again after a PR of its own goes to the splitter before more work starts on it.
+parent when its own PR merges. It waits for the parts like any split issue. A top-level
+issue open again after a PR of its own goes to the splitter before more work starts on it.
 
 ### Release note categories
 

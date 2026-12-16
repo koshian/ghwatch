@@ -11,11 +11,11 @@ module Ghwatch
     RANGE = (1..13)
     SPLIT = 13
 
-    SCALE = <<~TEXT.freeze
+    SCALE = <<~TEXT
       Size is the work the issue takes to finish, all its PRs together, review rounds and
       checks included, as a developer would spend it. Use 1, 2, 3, 5, 8 or 13: 1 is done
       right away (a wording or one-line fix); 5 takes about half a day (5 to 6 hours); 13 is
-      too large for one PR and must be split. Use a number between two of these (4, 6, 7, 9
+      large enough for a split assessment at the top level. Use an intermediate size (4, 6, 7, 9
       to 12) only when you cannot choose between them.
     TEXT
 
@@ -51,7 +51,7 @@ module Ghwatch
 
     def label_size(github, number, size)
       github.sync_issue_state_label(number, label: "size:#{size}", managed_labels: SIZE_LABELS, color: "bfd4f2",
-        description: "ghwatch estimate of the work (1, 2, 3, 5, 8, 13; 13 must be split)")
+        description: "ghwatch estimate of the work (1, 2, 3, 5, 8, 13)")
     end
 
     def label_outcome(github, number, actual, verdict)

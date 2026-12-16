@@ -183,7 +183,7 @@ class SplitterTest < Minitest::Test
 
   REST = {"status" => "split_rest", "keep" => "Measure the list load.", "plan" => "Measure first.",
           "parts" => [{"title" => "Speed up", "body" => "Cache the list.", "size" => 5, "depends_on" => [0]},
-                      {"title" => "Docs", "body" => "Document it.", "size" => 1}]}.freeze
+            {"title" => "Docs", "body" => "Document it.", "size" => 1}]}.freeze
 
   def test_during_the_work_the_rest_is_split_off_and_the_worker_narrows_its_pr
     splitter(REST).run(working_task)
@@ -223,6 +223,82 @@ class SplitterTest < Minitest::Test
     assert_empty @github.created
   end
 
+  def test_an_existing_child_starts_as_one_pr_even_if_sent_to_the_splitter
+    def @github.issue(number)
+      super.merge("body" => "Parent: #1\n<!-- ghwatch:split-part:child -->")
+    end
+    splitter({"status" => "split", "parts" => PARTS}).run(task)
+    assert_empty @roles.roles
+    assert_empty @github.created
+    assert_equal "implementing", task.state
+  end
+
+  def test_a_split_request_without_a_reason_resumes_the_worker
+    working_task(state: "continuing", pr: nil)
+    task.metadata["split_reason"] = " "
+    splitter(REST).run(task)
+    assert_empty @roles.roles
+    assert_empty @github.created
+    assert_equal "continuing", task.state
+    assert_match(/reason/, task.metadata["split_declined"])
+  end
+
+  def nested_split
+    def @github.issue(number)
+      super.merge("body" => "親 Issue: #1 (1/2)\n<!-- ghwatch:split-part:child -->",
+        "comments" => [{"body" => "- [x] #9 (size 5, #7 の後)\n<!-- ghwatch:split-plan:previous -->"}])
+    end
+
+    def @github.issue_comments(number)
+      [{"body" => "- [ ] #7\n- [ ] #8\n<!-- ghwatch:split-plan:parent -->"}]
+    end
+
+    def @github.issue_scope(number)
+      {"number" => number, "title" => {1 => "Performance", 8 => "Report", 9 => "Settings"}.fetch(number),
+       "body" => "Existing scope of ##{number}"}
+    end
+    REST.merge("discovery" => "Measurements revealed a separate cache invalidation problem.",
+      "scope_check" => "#1 integrates the changes, #8 reports latency, #9 needs only measurements.")
+  end
+
+  def test_a_further_split_checks_related_scopes_and_rejects_duplicate_titles_before_filing
+    proposal = nested_split
+    [proposal.except("discovery"), proposal.merge("scope_check" => "Checked #1 and #8"),
+      proposal.merge("parts" => [PARTS.first, PARTS.last.merge("title" => "  REPORT ")])].each do |data|
+      splitter(data).run(working_task)
+      assert_empty @github.created
+      assert_equal "waiting_for_review", task.state
+      assert task.metadata["split_declined"]
+    end
+    [1, 8, 9].each { |number| assert_includes @roles.contexts.first, "Existing scope of ##{number}" }
+  end
+
+  def test_a_further_split_carries_the_old_parts_and_dependencies_into_the_new_plan
+    proposal = nested_split
+    proposal["parts"] = [REST["parts"].first, REST["parts"].last.merge("depends_on" => [1])]
+    splitter(proposal).run(working_task)
+    assert_equal 2, @github.created.size
+    assert_includes @github.created.last[:body], "親 Issue: #7 (3/3)\n依存: #20"
+    body = @github.comments.last[1]
+    assert_includes body, "- [x] #9 (size 5, #7 の後)"
+    assert_includes body, Ghwatch::Github::FULL_PLAN
+    assert_equal [9, 20, 21], Ghwatch::Github.split_plan_parts({"body" => body})
+    assert_includes task.metadata["rework_reason"], "#9, #20, #21"
+    assert_includes @state.estimate(7)[:actual_basis], "#9, #20"
+  end
+
+  def test_legacy_plan_fragments_are_recovered_until_an_editable_full_plan
+    plans = [
+      {"body" => "- [ ] #1609 (after #1594)\n<!-- ghwatch:split-plan:a -->"},
+      {"body" => "- [ ] #1613 (after #1594)\n<!-- ghwatch:split-plan:b -->"}
+    ]
+    plan = Ghwatch::Github.split_plan(plans)
+    assert_equal [1609, 1613], Ghwatch::Github.split_plan_parts(plan).sort
+    assert_includes plan["body"], "#1609 (after #1594)"
+    plans << {"body" => "- [x] #1613\n#{Ghwatch::Github::FULL_PLAN}\n<!-- ghwatch:split-plan:c -->"}
+    assert_equal [1613], Ghwatch::Github.split_plan_parts(Ghwatch::Github.split_plan(plans))
+  end
+
   def test_a_part_carries_its_parents_plan_into_work_and_review
     base = Ghwatch::Actions::Base.new(project: nil, config: nil, state: nil, github: @github, roles: nil, context_builder: nil,
       human_channel: nil, log: Ghwatch::Log.new(StringIO.new))
@@ -230,6 +306,8 @@ class SplitterTest < Minitest::Test
     issue = base.send(:with_split_plan, part)
     assert_equal({"parent" => 7, "plan" => "plan for #7\n\n<!-- ghwatch:split-plan:x -->"}, issue["splitPlan"])
     assert_equal [20], Ghwatch::Github.split_dependencies(part)
+    linked = part.merge("body" => part["body"].sub("#7", "[#7](https://example.com/issues/7)"))
+    assert_equal 7, Ghwatch::Github.split_parent(linked)
     assert_equal({"number" => 1}, base.send(:with_split_plan, {"number" => 1}))
 
     context = Ghwatch::ContextBuilder.new(config: OpenStruct.new).worker(task: task, issue: issue, pull_request: nil)

@@ -277,6 +277,41 @@ class TriageScreeningTest < Minitest::Test
     assert_equal({size: 3, basis: "one dialog"}, @state.estimate(1))
   end
 
+  def test_a_child_starts_with_the_worker_even_at_size_13_or_after_a_previous_pr
+    [1, 2].each do |n|
+      @github.issues[n] = issue(n, body: "Parent: #4\n<!-- ghwatch:split-part:#{n} -->")
+    end
+    @state.start_estimate(2, size: 8, basis: "one part")
+    @state.estimate(2)[:effort] = {"pull_requests" => [30]}
+    roles = Roles.new do
+      {"assessments" => [
+        {"issue" => 1, "status" => "ready", "size" => 13},
+        {"issue" => 2, "status" => "split", "size" => 8},
+        {"issue" => 3, "status" => "ready", "size" => 8}
+      ]}
+    end
+    client = Client.new((1..3).to_h { |n| [n, ["ready", 0.5]] })
+    triage(roles, client).tap { |t| def t.available_worker_slots = 3 }.run
+    (1..3).each do |n|
+      assert_equal "ready", @state.assessment(n)[:status]
+      assert_equal "implementing", @state.task_state(n)
+    end
+  end
+
+  def test_a_previous_split_still_blocks_closure_after_the_newest_part_finishes
+    plans = [5, 6].map { |n| {"body" => "- [ ] ##{n}\n<!-- ghwatch:split-plan:#{n} -->"} }
+    @github.issues = {1 => issue(1).merge("comments" => plans)}
+    @github.closed[6] = true
+    roles = Roles.new { assessed([1], status: "close") }
+    runner = triage(roles, Client.new(1 => ["close", 0.5]))
+    runner.run
+    assert_empty @github.closed_issues
+    @github.closed[5] = true
+    @github.closed_at = Time.now.to_i
+    runner.run
+    assert_equal [1], @github.closed_issues
+  end
+
   def test_a_split_issue_waits_for_its_parts_and_a_part_for_what_it_depends_on
     plan = {"body" => "split\n\n- [ ] #5 (size 3)\n- [ ] #6 (size 5, after #5)\n\n<!-- ghwatch:split-plan:x -->"}
     @github.issues[1] = issue(1).merge("comments" => [plan])

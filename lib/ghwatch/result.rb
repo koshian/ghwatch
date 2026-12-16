@@ -125,14 +125,11 @@ module Ghwatch
         An issue's size:N label is its current estimate, possibly set by a maintainer: keep
         it unless the issue's scope changed.
 
-        split is ready, but better done as several PRs than one: ghwatch has the reviewer who
-        will review them decide how to cut it, before any work. Whether to split is your
-        decision; how is not, so do not propose the parts. Use split when the work falls into
-        parts that can each be merged and checked on their own: separate areas reviewed
-        separately, one part that can go ahead while another waits, or a first step whose
-        result the rest depends on (measure first, then optimize). Size alone does not
-        decide it, but 13 is always split and 8 usually is; even a small issue is split when
-        its parts are plainly independent. An issue whose comments hold ghwatch's split plan
+        Prefer one PR per issue, including size 8. For a top-level issue use split at
+        size 13, or when you can explain a concrete benefit of merging and verifying
+        separate PRs. Leave the plan to the splitter. A split child already has a scope.
+        Use ready once it can start, even at size 13. Never split it during triage.
+        An issue whose comments hold ghwatch's split plan
         was split already: it is deferred while the issues the plan lists are open, and
         closed once they are all done. An issue that says it is a part of a split (Parent:,
         親 Issue:) waits for open dependencies (Depends on:, 依存:) other than its own parent.
@@ -172,9 +169,11 @@ module Ghwatch
         {
           "status": "split|split_rest|no_split|waiting_for_human_input",
           "reason": "one line: why this cut, or why one PR is enough",
+          "discovery": "for a further split, the unexpected substantial independent work uncovered during implementation or review",
+          "scope_check": "for a further split, cite each relatedIssues entry by #number and explain how its scope and dependencies remain distinct and intact",
           "keep": "for split_rest: the part the work under way keeps, and how it will be checked",
           "pr_matches_keep": false,
-          "plan": "for split: the plan for the issue, in a few lines: why these cuts, in what order, and what is left out of all parts",
+          "plan": "for split or split_rest, tell issue readers why separate PRs are needed, in what order and what is left out",
           "parts": [
             {
               "title": "issue title",
@@ -188,6 +187,10 @@ module Ghwatch
         }
         #{END_MARKER}
 
+        Default to no_split. Only split a child or split again during work if a concrete
+        discovery requires a substantial independently testable change. Size, time spent
+        and convenience alone are insufficient. Include discovery and scope_check for
+        that exception. List only new parts. ghwatch carries existing children forward.
         Each part is one PR that can be merged without breaking anything and checked on its
         own; you will review it against its body, so write the scope as precisely as you will
         need it then. List the parts in the order to do them. depends_on gives the earlier
@@ -253,8 +256,10 @@ module Ghwatch
         ghwatch posts it on the issue and a person decides. Use waiting_for_human_input, with
         a complete question, for information, decisions or access you cannot obtain yourself.
 
-        Return needs_split, with reason, when the issue turns out to be more than one PR can
-        hold: parts that could each be merged and checked on their own. Do not split it
+        Prefer one PR. Return needs_split only for substantial independent work discovered
+        during implementation. Give a concrete reason explaining the discovery, why a
+        separate PR is needed and how it can be checked independently. For a split child,
+        stay within its assigned scope and leave sibling work to its owners. Do not split it
         yourself or open more PRs. Leave your work where it is: the reviewer decides which
         part this task keeps, files the rest as issues, and you go on with the part kept.
 
@@ -350,11 +355,12 @@ module Ghwatch
         }
         #{END_MARKER}
 
-        Return split when the issue is too large for one PR to review well and the PR already
-        does a good part of it that could be merged and checked on its own: say in body which
+        Prefer one PR. Return split only when review uncovers substantial independent work
+        and this PR already does a useful part that can be merged and checked on its own.
+        Give the concrete discovery in reason. Respect the scope assigned to siblings. Say in body which
         part, and why the rest should be separate. ghwatch then has you, as the splitter,
         decide what this PR keeps and file the rest as issues, and this PR is reviewed again
-        against what it keeps. Prefer it to changes_requested that would grow the PR further.
+        against what it keeps.
         Not for a PR that only falls short of its issue: that is changes_requested.
 
         A PR labelled #{Github::NO_MERGE_LABEL} (see its labels) is never merged: it exists for a

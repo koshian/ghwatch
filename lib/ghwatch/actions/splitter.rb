@@ -19,7 +19,19 @@ module Ghwatch
       end
 
       def run(task)
-        issue = with_split_plan(@github.issue(task.issue_number))
+        issue = @github.issue(task.issue_number)
+        if !during_work?(task) && Github.split_part?(issue)
+          return decline(task, "Start this part as one PR.")
+        end
+        if during_work?(task) && task.metadata["split_reason"].to_s.strip.empty?
+          return decline(task, "No reason for splitting the work was given.")
+        end
+
+        issue = with_split_plan(issue)
+        if Github.split_part?(issue) && !issue["splitPlan"]
+          return decline(task, "The parent plan could not be checked.")
+        end
+        issue = issue.merge("relatedIssues" => related_issues(issue))
         pull_request = (during_work?(task) && task.pr_number) ? @github.pull_request(task.pr_number) : nil
         context = @context_builder.splitter(task: task, issue: issue, estimate: @state.estimate(task.issue_number),
           pull_request: pull_request, categories: category_list)
@@ -33,6 +45,9 @@ module Ghwatch
         data = outcome.data
         case data["status"]
         when "split", "split_rest"
+          if (reason = reject_split(issue, data))
+            return decline(task, reason)
+          end
           during_work?(task) ? split_rest(task, issue, data, outcome) : split(task, issue, data, outcome)
         when "no_split" then keep_whole(task, data)
         when "waiting_for_human_input"
@@ -50,6 +65,52 @@ module Ghwatch
       private
 
       def during_work?(task) = task.metadata.key?("split_resume")
+
+      def existing_parts(issue)
+        Github.split_plan_items(Github.split_plan(issue["comments"]))
+      end
+
+      # The parent's checklist gives numbers, but only the issue bodies
+      # say what each sibling already owns.
+      def related_issues(issue)
+        plan = issue["splitPlan"]
+        numbers = existing_parts(issue).keys
+        if plan
+          numbers << plan["parent"]
+          numbers.concat(Github.split_plan_parts({"body" => plan["plan"]}))
+        end
+        (numbers.uniq - [issue["number"]]).map { |number| @github.issue_scope(number) }
+      end
+
+      def reject_split(issue, data)
+        related = issue.fetch("relatedIssues")
+        if related.any?
+          return "No unforeseen work was identified." if data["discovery"].to_s.strip.empty?
+
+          checked = data["scope_check"].to_s.scan(IssueReferences::MENTION).flatten.map(&:to_i)
+          missing = related.map { |item| item["number"] } - checked
+          return "Missing scope comparison for #{missing.join(", ")}." if missing.any?
+        end
+
+        titles = [issue, *related].map { |item| normalized_title(item["title"]) }
+        Array(data["parts"]).each do |part|
+          next unless part.is_a?(Hash)
+
+          title = normalized_title(part["title"])
+          return "A proposed part repeats an existing title: #{title}" if titles.include?(title)
+
+          titles << title
+        end
+        nil
+      end
+
+      def normalized_title(title) = title.to_s.strip.downcase.gsub(/\s+/, " ")
+
+      def decline(task, reason)
+        task.clear_retry
+        keep_whole(task, {"reason" => reason})
+        @state.save_task(task)
+      end
 
       def refuse(task, message)
         @log.warn("[#{task.id}] #{message}; splitting again later")
@@ -78,7 +139,7 @@ module Ghwatch
 
         numbers = file_parts(task, issue, parts, outcome)
         post_plan_once(task, issue, parts, numbers, data, outcome)
-        record_split(task.issue_number, parts, numbers)
+        record_split(issue, parts, numbers)
         @log.info("[#{task.id}] split into #{numbers.map { |number| "##{number}" }.join(", ")}")
         finish(task)
         decide(task, "splitter", "split")
@@ -95,8 +156,8 @@ module Ghwatch
 
         numbers = file_parts(task, issue, parts, outcome)
         post_plan_once(task, issue, parts, numbers, data, outcome, keep: keep, pr: task.pr_number)
-        record_split(task.issue_number, parts, numbers, keep: keep)
-        rest = numbers.map { |number| "##{number}" }.join(", ")
+        record_split(issue, parts, numbers, keep: keep)
+        rest = (existing_parts(issue).keys | numbers).map { |number| "##{number}" }.join(", ")
         @log.info("[#{task.id}] split the rest into #{rest}; this issue keeps: #{keep.lines.first.strip}")
         task.metadata.delete("split_declined")
         finish(task)
@@ -132,9 +193,10 @@ module Ghwatch
       # stopped.
       def file_parts(task, issue, parts, outcome)
         filed = task.metadata["split_parts"] ||= {}
+        offset = existing_parts(issue).size
         numbers = []
         parts.each_with_index do |part, index|
-          numbers << (filed[part["title"]] ||= file_part(task, issue, part, index, parts.size, numbers, outcome))
+          numbers << (filed[part["title"]] ||= file_part(task, issue, part, offset + index, offset + parts.size, numbers, outcome))
         end
         numbers
       end
@@ -174,37 +236,47 @@ module Ghwatch
         items = parts.each_with_index.map do |part, index|
           after = waits(part, numbers, parent)
           notes = [("size #{part["size"]}" if part["size"]),
-            (japanese? ? "#{after.join(", ")} の後" : "after #{after.join(", ")}" unless after.empty?)].compact
+            (unless after.empty?
+               japanese? ? "#{after.join(", ")} の後" : "after #{after.join(", ")}"
+             end)].compact
           "- [ ] ##{numbers[index]}#{" (#{notes.join(", ")})" unless notes.empty?}"
         end
-        work = pr ? "PR ##{pr}" : (japanese? ? "今の作業" : "the work under way")
+        items = existing_parts(issue).values + items
+        work = if pr
+          "PR ##{pr}"
+        else
+          (japanese? ? "今の作業" : "the work under way")
+        end
         intro = if keep && japanese?
           "作業の途中で、この Issue を分けました。この Issue (#{work}) で行うのは次の範囲です:\n\n#{keep}\n\n" \
-            "残りは次の #{parts.size} 個の Issue で行います。それぞれの範囲と確認方法は各 Issue の本文にあります。" \
+            "残りは次の #{items.size} 個の Issue で行います。それぞれの範囲と確認方法は各 Issue の本文にあります。" \
             "この計画も各 Issue も編集できます。ghwatch は作業やレビューのたびに、ここにある今の内容を読みます。" \
             "この Issue は、分けた Issue がすべて終わったら閉じます。"
         elsif keep
           "This issue was split during the work. This issue (#{work}) now does only this:\n\n#{keep}\n\n" \
-            "The rest is in the #{parts.size} issues below; each one's body says its scope and how it will be checked. " \
+            "The rest is in the #{items.size} issues below. Each issue describes its scope and checks. " \
             "This plan and the issues can be edited: ghwatch reads them as they are here for each piece of work and review. " \
             "This issue is closed once they are all done."
         elsif japanese?
-          "この Issue を次の #{parts.size} 個に分けました。それぞれの範囲と確認方法は各 Issue の本文にあります。" \
+          "この Issue を次の #{items.size} 個に分けました。それぞれの範囲と確認方法は各 Issue の本文にあります。" \
             "この計画も各 Issue も編集できます。ghwatch は作業やレビューのたびに、ここにある今の内容を読みます。" \
             "この Issue は、分けた Issue がすべて終わったら閉じます。"
         else
-          "This issue is split into the #{parts.size} issues below; each one's body says its scope and how it will be checked. " \
+          "This issue is split into the #{items.size} issues below. Each issue describes its scope and checks. " \
             "This plan and the issues can be edited: ghwatch reads them as they are here for each piece of work and review. " \
             "This issue is closed once they are all done."
         end
         plan = data["plan"].to_s.strip
-        body = [intro, items.join("\n"), plan].reject(&:empty?).join("\n\n")
+        body = [intro, items.join("\n"), plan, Github::FULL_PLAN].reject(&:empty?).join("\n\n")
         @github.post_issue_comment(parent, body, kind: Github::SPLIT_PLAN_KIND, model_signature: outcome.signature)
       end
 
       # The estimate is not judged against an actual size: the parts are.
-      def record_split(number, parts, numbers, keep: nil)
-        list = numbers.each_with_index.map { |part, index| "##{part} (#{parts[index]["size"] || "?"})" }.join(", ")
+      def record_split(issue, parts, numbers, keep: nil)
+        number = issue["number"]
+        previous = existing_parts(issue).keys.map { |part| "##{part}" }
+        added = numbers.each_with_index.map { |part, index| "##{part} (#{parts[index]["size"] || "?"})" }
+        list = (previous + added).join(", ")
         basis = keep ? "split during the work; kept: #{keep.lines.first.strip}; the rest: #{list}" : "split into #{list}"
         @state.complete_estimate(number, actual_size: nil, actual_basis: basis, verdict: "split")
         Estimates.label_verdict(@github, number, "split")

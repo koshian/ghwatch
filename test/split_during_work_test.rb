@@ -27,7 +27,7 @@ class SplitDuringWorkTest < Minitest::Test
 
     def close_issue(number, **) = @closed << number
 
-    def reference(number) = {"number" => number, "state" => @states.fetch(number, "open")}
+    def reference(number) = {"number" => number, "state" => @states.fetch(number, "open"), "closedAs" => "completed"}
   end
 
   class State
@@ -79,7 +79,7 @@ class SplitDuringWorkTest < Minitest::Test
     assert_nil worker.send(:split_note, @task)
     @state.estimates[4] = {size: 3, effort: {"seconds" => {"worker" => 4 * 3600, "reviewer" => 3600}}}
     assert_includes worker.send(:split_note, @task), "Agents have spent 5.0 hours on this issue, more than a developer would " \
-      "for its estimated size 3 (about 3 hours). If what is left is better done as separate issues, return needs_split."
+      "for its estimated size 3 (about 3 hours). Time alone does not justify a split. Prefer finishing this PR."
     @task.metadata["split_declined"] = "One screen."
     assert_includes worker.send(:split_note, @task), "Do not return needs_split again"
     assert_includes Ghwatch::Result.contract_for("worker"), "needs_split"
@@ -98,5 +98,21 @@ class SplitDuringWorkTest < Minitest::Test
     @github.states[21] = "closed"
     finalizer.send(:complete, @task, snapshot, outcome({}), {"comment" => "All done.", "actual_size" => 3})
     assert_equal [4], @github.closed
+  end
+
+  def test_finalizing_a_second_split_requires_confirmation_of_every_parts_completion
+    plans = [20, 21].map { |n| {"body" => "- [ ] ##{n}\n<!-- ghwatch:split-plan:#{n} -->"} }
+    snapshot = OpenStruct.new(issue: {"number" => 4, "state" => "OPEN", "comments" => plans})
+    finalizer = Ghwatch::Actions::Finalizer.new(worktrees: nil, **@options)
+    @github.states[21] = "closed"
+    finalizer.send(:complete, @task, snapshot, outcome({}), {})
+    assert_empty @github.closed
+    def @github.reference(number)
+      raise "unavailable" if number == 20
+
+      super
+    end
+    finalizer.send(:complete, @task, snapshot, outcome({}), {})
+    assert_empty @github.closed
   end
 end

@@ -40,6 +40,7 @@ module Ghwatch
       candidates = candidate_issues
       return if candidates.empty?
 
+      @split_children = candidates.select { |issue| Github.split_part?(issue) }.map { |issue| issue["number"] }
       previous = candidates.to_h { |summary| [summary["number"], @state.assessment(summary["number"])] }
       # The issue list says when each issue last changed; one unchanged since
       # it was judged need not be read again.
@@ -248,8 +249,11 @@ module Ghwatch
 
         size = Estimates.size(assessment["size"])
         size_basis = assessment["size_basis"]&.to_s
-        # Too large for one PR: the splitter cuts it first.
-        if status == "ready" && size && size >= Estimates::SPLIT
+        # A part already has a reviewable scope. Only discoveries during
+        # implementation or review can justify splitting it again.
+        if status == "split" && Github.split_part?(issue)
+          status = "ready"
+        elsif status == "ready" && size && size >= Estimates::SPLIT && !Github.split_part?(issue)
           @log.info("[issue-#{number}] triage estimated size #{size}; it is split before work starts")
           status = "split"
         end
@@ -382,11 +386,15 @@ module Ghwatch
     # have spoken last.
     def closable?(issue, references)
       referenced = references ? references.for(issue).select { |item| item["kind"] == "issue" } : []
-      return true if !referenced.empty? && referenced.all? { |item| item["state"] == "closed" && item["closedAs"] == "completed" }
-
-      parts = Github.split_plan_parts(Github.split_plan(issue["comments"]))
+      parts = split_parts(issue)
       completed = referenced.select { |item| item["state"] == "closed" && item["closedAs"] == "completed" }.map { |item| item["number"] }
-      return true if !parts.empty? && (parts - completed).empty?
+      if parts.any?
+        return false if referenced.any? { |item| parts.include?(item["number"]) && item["state"] == "open" }
+        return false unless (parts - referenced.map { |item| item["number"] }).empty?
+        return true if (parts - completed).empty?
+      elsif !referenced.empty? && referenced.size == completed.size
+        return true
+      end
 
       last = Array(issue["comments"]).reject { |comment| comment.fetch("body", "").include?(Github::MARKER_PREFIX) }.last
       association = last && (last["author_association"] || last["authorAssociation"])
@@ -421,7 +429,7 @@ module Ghwatch
     def start_issue(number)
       branch, worktree = @worktrees.prepare(number)
       assessment = @state.assessment(number)
-      split = assessment&.fetch(:status, nil) == "split" || worked_on_before?(number)
+      split = !@split_children&.include?(number) && (assessment&.fetch(:status, nil) == "split" || worked_on_before?(number))
       task = Task.for_issue(number, branch: branch, worktree: worktree, state: split ? Task::SPLITTING : "implementing")
       task.retry_at = Time.now.to_i
       task.metadata["started_at"] = Time.now.to_i

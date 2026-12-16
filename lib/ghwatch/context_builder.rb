@@ -155,10 +155,12 @@ module Ghwatch
     def splitter(task:, issue:, estimate:, pull_request: nil, categories: nil)
       <<~TEXT
         #{splitter_situation(task, pull_request)}
-        You are the reviewer who will review the parts. Decide how to cut it so that each part
-        is a pull request you would want to review: read the issue, its discussion and the code
-        it touches in this workspace. Do not edit files or write to GitHub; ghwatch files the
-        parts as issues and posts your plan on this issue.
+        Prefer one PR. Check the issue's scope against the code and discussion.
+        #{SPLIT_PART_NOTE}
+        Compare the proposal with relatedIssues, including the parent's retained work,
+        sibling scopes and existing children. Keep their dependencies valid. Choose
+        no_split if the work overlaps or narrowing this task would invalidate their prerequisites.
+        Do not edit files or post on GitHub. ghwatch files any new parts.
         #{release_categories(categories, :splitter)}
         #{human_answer(task)}
         The estimate and the effort so far:
@@ -405,7 +407,7 @@ module Ghwatch
     def compact_issue(issue)
       return issue unless issue.is_a?(Hash)
 
-      issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan", "parentWork").merge(
+      issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan", "parentWork", "relatedIssues").merge(
         "author" => login(issue["author"]),
         "authorIsMaintainer" => Github.found_issue?(issue) ? false : maintainer(issue["authorAssociation"]),
         "filedByGhwatch" => Github.found_issue?(issue) || nil,
