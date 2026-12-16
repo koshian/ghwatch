@@ -68,11 +68,13 @@ module Ghwatch
       return unless pull_request["state"] == "OPEN"
 
       events["conflict"] = {new: !observed["conflict"]} if conflicting?(pull_request)
+      head = pull_request["headRefOid"]
       failed = failed_checks(pull_request)
       unless failed.empty?
-        events["checks_failed"] = {head: pull_request["headRefOid"], failed: failed, new: observed["failed"] != failed}
+        # A check recovering while others still fail is not a new failure.
+        added = observed["head"] != head || (failed - Array(observed["failed"])).any?
+        events["checks_failed"] = {head: head, failed: failed, new: added}
       end
-      head = pull_request["headRefOid"]
       if observed["head"] && head && observed["head"] != head
         events["pushed"] = {head: head, from: observed["head"], base: pull_request["baseRefName"]}
       end

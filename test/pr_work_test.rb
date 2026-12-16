@@ -66,12 +66,13 @@ class PrWorkTest < Minitest::Test
     {"number" => number, "state" => "OPEN", "mergeable" => mergeable, "headRefOid" => "head-#{number}", "isDraft" => false}
   end
 
-  def engine(tasks, github:, worker:, reviewer: nil, finalizer: nil)
+  def engine(tasks, github:, worker:, reviewer: nil, finalizer: nil, require_green: false)
     Ghwatch::TaskEngine.new(
       state: State.new(tasks), github: github, worker_action: worker,
       reviewer_action: reviewer, finalizer_action: finalizer,
       human_channel: OpenStruct.new(reply_received?: false),
-      config: OpenStruct.new(retry_after: 60), log: Ghwatch::Log.new(ENV["DEBUG_LOG"] ? $stdout : StringIO.new)
+      config: OpenStruct.new(retry_after: 60, reviewer_requires_green_checks?: require_green),
+      log: Ghwatch::Log.new(ENV["DEBUG_LOG"] ? $stdout : StringIO.new)
     )
   end
 
@@ -155,6 +156,61 @@ class PrWorkTest < Minitest::Test
     assert_equal "done", task.state
   end
 
+  def test_an_existing_failure_does_not_repeat_an_escalated_review_or_hide_the_reply
+    task = Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: "waiting_for_review")
+    task.pr_number = 9
+    task.retry_at = 0
+    task.metadata["rework_rounds"] = 2
+    task.metadata["rework_history"] = [{"theme" => "A"}, {"theme" => "A", "repeats_theme" => true}]
+    failure = {"name" => "Dependency advisories", "conclusion" => "FAILURE"}
+    github = Github.new([pr(9).merge("statusCheckRollup" => [failure], "comments" => [])])
+    marker = "<!-- ghwatch:human-question:q -->"
+    channel = Object.new
+    channel.define_singleton_method(:wait) do |task:, body:, **|
+      task.human_marker = marker
+      github.prs[9]["comments"] << {"id" => 1, "body" => body + marker}
+    end
+    machine = Ghwatch::StateMachine.new(github: github, config: OpenStruct.new, human_channel: channel,
+      log: Ghwatch::Log.new(StringIO.new))
+    review = Action.new do |current|
+      machine.apply_result(current, "reviewer", "changes_requested", rework: {"theme" => "A", "repeats_theme" => true})
+    end
+    runner = engine([task], github: github, worker: nil, reviewer: review, require_green: true)
+    assert_equal 1, runner.run_due(lane: :review)
+    assert_equal "waiting_for_human_input", task.state
+    assert_equal ["Dependency advisories"], task.metadata.dig("observed", "failed")
+    refute task.metadata.key?("failed_checks_head")
+
+    task = Ghwatch::Task.from_row(task.to_row)
+    runner = engine([task], github: github, worker: nil, reviewer: review, require_green: true)
+    2.times { runner.reconcile_all }
+    assert_equal "waiting_for_human_input", task.state
+    assert_equal marker, task.human_marker
+    assert_equal 0, runner.run_due(lane: :review)
+    assert_equal 3, task.metadata["rework_history"].size
+    github.prs[9]["comments"] << {"id" => 2, "body" => "Continue."}
+    runner.reconcile_all
+    assert_equal "changes_requested", task.state
+    assert_equal "Continue.", task.metadata.dig("human_answer", "replies", 0, "body")
+    refute task.metadata.key?("rework_history")
+  end
+
+  def test_only_an_added_failure_interrupts_a_test_wait_at_the_same_head
+    task = Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: "waiting_for_human_test")
+    task.pr_number = 9
+    task.human_marker = "question"
+    task.metadata["resume_state"] = "checking_test_result"
+    task.metadata["observed"] = {"head" => "head-9", "failed" => ["Linux", "macOS"]}
+    github = Github.new([pr(9).merge("statusCheckRollup" => [{"name" => "Linux", "conclusion" => "FAILURE"}])])
+    runner = engine([task], github: github, worker: nil, require_green: true)
+    runner.reconcile_all
+    assert_equal "waiting_for_human_test", task.state
+    github.prs[9]["statusCheckRollup"] << {"name" => "Windows", "conclusion" => "FAILURE"}
+    runner.reconcile_all
+    assert_equal "waiting_for_review", task.state
+    assert_equal "head-9", task.metadata["failed_checks_head"]
+  end
+
   def test_failed_checks_end_a_human_wait_or_a_merge_wait_once_per_head
     waiting = Ghwatch::Task.for_issue(227, branch: "b", worktree: nil)
     waiting.pr_number = 231
@@ -165,18 +221,14 @@ class PrWorkTest < Minitest::Test
     merging = Ghwatch::Task.for_issue(228, branch: "c", worktree: nil)
     merging.pr_number = 232
     merging.state = "ready_to_merge"
+    merging.metadata["observed"] = {"head" => "head-232", "failed" => ["macOS ARM64"]}
     external = Ghwatch::Task.for_pr(233)
     external.state = "ready_to_merge"
     failing = [{"name" => "Linux", "status" => "COMPLETED", "conclusion" => "SUCCESS"},
       {"name" => "macOS ARM64", "status" => "COMPLETED", "conclusion" => "FAILURE"}]
     github = Github.new([pr(231), pr(232), pr(233)])
     github.prs.each_value { |item| item["statusCheckRollup"] = failing }
-    machine = Ghwatch::TaskEngine.new(
-      state: State.new([waiting, merging, external]), github: github, worker_action: nil,
-      reviewer_action: nil, finalizer_action: nil,
-      human_channel: OpenStruct.new(reply_received?: false),
-      config: OpenStruct.new(retry_after: 60, reviewer_requires_green_checks?: true), log: Ghwatch::Log.new(StringIO.new)
-    )
+    machine = engine([waiting, merging, external], github: github, worker: nil, require_green: true)
     machine.reconcile_all
     assert_equal "waiting_for_review", waiting.state
     assert_nil waiting.human_marker
@@ -187,8 +239,14 @@ class PrWorkTest < Minitest::Test
     # The worker could not push a fix and a person is asked again: not repeated for the same head.
     waiting.state = "waiting_for_human_input"
     waiting.metadata["resume_state"] = "waiting_for_review"
+    github.prs[231]["statusCheckRollup"] = failing + [{"name" => "Windows", "conclusion" => "FAILURE"}]
     machine.reconcile_all
     assert_equal "waiting_for_human_input", waiting.state
+
+    github.prs[231]["headRefOid"] = "new-head"
+    machine.reconcile_all
+    assert_equal "waiting_for_review", waiting.state
+    assert_equal "new-head", waiting.metadata["failed_checks_head"]
   end
 
   def test_a_reply_that_arrives_during_a_backlog_of_reviews_is_handled_next

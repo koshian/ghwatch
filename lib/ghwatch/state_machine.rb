@@ -315,7 +315,7 @@ module Ghwatch
       ["checks_failed", "Required checks failed", {
         worker: rule(nil, :run_now, guard: :new),
         merge: rule("waiting_for_review", :review_checks, :run_now, guard: :new_head),
-        wait_work: rule("waiting_for_review", :clear_wait, :review_checks, :run_now, guard: :new_head)
+        wait_work: rule("waiting_for_review", :clear_wait, :review_checks, :run_now, guard: [:new, :new_head])
       }],
       ["pushed", "Someone pushed to the PR", {
         worker: rule(nil, :run_now),

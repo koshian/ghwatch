@@ -182,9 +182,12 @@ labelled too. When the PR merges or closes, or the task moves to another PR, its
 removed. Questions ghwatch asks on a PR mention `github.human_mentions`, or the repository
 owner when that list is empty and the owner is a person, since nobody else is notified.
 
-Required check failures return to review for diagnosis. Only a regression attributed
-to the PR counts as CI rework. On upgrade, a task that reached the rework limit
-solely because of an unclassified failure resumes review with earlier rounds intact.
+Required check failures return to review for diagnosis. While ghwatch waits for a
+human reply or test, a new failure can send the PR back to review once per commit.
+Known failures leave the wait intact even if some checks recover.
+Only a regression attributed to the PR counts as CI rework. On upgrade, a task
+that reached the rework limit solely because of an unclassified failure resumes
+review with earlier rounds intact.
 
 Labels are synchronized on task saves and each poll, including existing waiting tasks
 after restart. A poll reads the open Issues and the open PRs updated on GitHub since the
