@@ -128,10 +128,11 @@ module Ghwatch
         An issue's size:N label is its current estimate, possibly set by a maintainer: keep
         it unless the issue's scope changed.
 
-        Prefer one PR per issue, including size 8. For a top-level issue use split at
-        size 13, or when you can explain a concrete benefit of merging and verifying
-        separate PRs. Leave the plan to the splitter. A split child already has a scope.
-        Use ready once it can start, even at size 13. Never split it during triage.
+        Size 13 requires a split. Use it only when separate issues are necessary.
+        For smaller issues prefer one PR unless merging and verifying the changes
+        separately has a concrete benefit. Leave the plan to the splitter. A split
+        child already has a scope. Estimate that part alone below 13, correcting any
+        old size:13 label. Use ready once it can start. Never split it during triage.
         An issue whose comments hold ghwatch's split plan
         was split already: it is deferred while the issues the plan lists are open, and
         closed once they are all done. An issue that says it is a part of a split (Parent:,
@@ -172,6 +173,7 @@ module Ghwatch
         {
           "status": "split|split_rest|no_split|waiting_for_human_input",
           "reason": "one line: why this cut, or why one PR is enough",
+          "size": "for no_split, the revised integer estimate from 1 to 12",
           "discovery": "for a further split, the unexpected substantial independent work uncovered during implementation or review",
           "scope_check": "for a further split, cite each relatedIssues entry by #number and explain how its scope and dependencies remain distinct and intact",
           "keep": "for split_rest: the part the work under way keeps, and how it will be checked",
@@ -190,7 +192,10 @@ module Ghwatch
         }
         #{END_MARKER}
 
-        Default to no_split. Only split a child or split again during work if a concrete
+        Size 13 requires a split into at least two independently checkable parts.
+        If the scope fits one PR after all, return no_split with a revised size below
+        13 and a reason explaining the correction. Never give a child size 13.
+        Only split a child or split again during work if a concrete
         discovery requires a substantial independently testable change. Size, time spent
         and convenience alone are insufficient. Include discovery and scope_check for
         that exception. List only new parts. ghwatch carries existing children forward.

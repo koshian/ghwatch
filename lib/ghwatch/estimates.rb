@@ -15,7 +15,7 @@ module Ghwatch
       Size is the work the issue takes to finish, all its PRs together, review rounds and
       checks included, as a developer would spend it. Use 1, 2, 3, 5, 8 or 13: 1 is done
       right away (a wording or one-line fix); 5 takes about half a day (5 to 6 hours); 13 is
-      large enough for a split assessment at the top level. Use an intermediate size (4, 6, 7, 9
+      reserved for work that must be split into separate issues. Use an intermediate size (4, 6, 7, 9
       to 12) only when you cannot choose between them.
     TEXT
 
@@ -40,6 +40,13 @@ module Ghwatch
     def size(value)
       number = Integer(value, exception: false) if value.is_a?(Integer) || value.is_a?(String)
       number if number && RANGE.cover?(number)
+    end
+
+    def labelled_size(issue)
+      Array(issue["labels"]).filter_map do |label|
+        name = label.is_a?(Hash) ? label["name"] : label
+        size(name.to_s[/\Asize:(\d+)\z/, 1])
+      end.max
     end
 
     def verdict(estimated, actual)

@@ -73,7 +73,10 @@ module Ghwatch
         issue_updated_at: issue_updated_at,
         updated_at: at
       }
-      row.merge!(size: size, size_basis: size_basis) if size
+      if size
+        row[:size] = size
+        row[:size_basis] = size_basis
+      end
 
       if @db[:issue_assessments].where(issue_number: number).first
         @db[:issue_assessments].where(issue_number: number).update(row)
@@ -93,7 +96,7 @@ module Ghwatch
     # big that turned out to be: one row per issue, however many PRs it took.
     def estimate(number)
       row = @db[:estimates].where(issue_number: number).first
-      row && row.merge(effort: JSON.parse(row[:effort_json] || "{}"))
+      row&.merge(effort: JSON.parse(row[:effort_json] || "{}"))
     end
 
     def estimates
@@ -106,6 +109,17 @@ module Ghwatch
       return if @db[:estimates].where(issue_number: number).first
 
       @db[:estimates].insert(issue_number: number, size: size, basis: basis, started_at: at, effort_json: "{}")
+    end
+
+    # The splitter corrected a provisional 13 before handing off a single PR.
+    # Keep the effort already spent, including the split assessment itself.
+    def revise_split_estimate(number, size:, basis:)
+      transaction do
+        @db[:issue_assessments].where(issue_number: number, status: %w[split ready])
+          .update(status: "ready", reason: basis, size: size, size_basis: basis)
+        @db[:estimates].where(issue_number: number, size: Estimates::SPLIT, verdict: nil)
+          .update(size: size, basis: basis)
+      end
     end
 
     # Adds an agent run to the issue's effort: seconds and runs per role, and

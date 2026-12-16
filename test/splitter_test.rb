@@ -77,7 +77,6 @@ class SplitterTest < Minitest::Test
   def setup
     @directory = Dir.mktmpdir
     @state = Ghwatch::StateStore.new(File.join(@directory, "state.sqlite3"))
-    @state.start_estimate(7, size: 13, basis: "three areas")
     @github = Github.new
     @worktrees = Object.new
     def @worktrees.cleanup(task) = (@cleaned ||= []) << task.id
@@ -108,6 +107,7 @@ class SplitterTest < Minitest::Test
   def task = @task ||= Ghwatch::Task.for_issue(7, branch: "b", worktree: nil, state: Ghwatch::Task::SPLITTING)
 
   def test_the_parts_become_issues_under_the_parent_and_the_plan_a_comment_on_it
+    @state.start_estimate(7, size: 13, basis: "three areas")
     splitter({"status" => "split", "plan" => "Measure first.", "parts" => PARTS}).run(task)
 
     assert_equal ["splitter"], @roles.roles
@@ -128,6 +128,7 @@ class SplitterTest < Minitest::Test
     assert_equal "done", task.state
     assert_equal [task.id], @worktrees.cleaned
     estimate = @state.estimate(7)
+    assert_equal 13, estimate[:size]
     assert_equal ["split", "split into #20 (2), #21 (5), #22 (1)"], estimate.values_at(:verdict, :actual_basis)
     assert_includes @github.labels, [7, "estimate:split"]
     assert_equal({"splitter" => 30}, estimate[:effort]["seconds"])
@@ -153,6 +154,7 @@ class SplitterTest < Minitest::Test
   end
 
   def test_one_part_or_no_split_starts_the_work_on_the_issue
+    @state.start_estimate(7, size: 5, basis: "one area")
     splitter({"status" => "split", "parts" => PARTS.first(1)}).run(task)
     assert_equal "implementing", task.state
     assert_empty @github.created
@@ -160,6 +162,46 @@ class SplitterTest < Minitest::Test
     @task = nil
     splitter({"status" => "no_split", "reason" => "one small PR"}).run(task)
     assert_equal "implementing", task.state
+    assert_equal 5, @state.estimate(7)[:size]
+    assert_empty @github.labels
+  end
+
+  def test_a_13_needs_a_split_or_an_explicit_smaller_estimate
+    @state.start_estimate(7, size: 13, basis: "three areas")
+    [{"status" => "no_split", "reason" => "one PR"},
+      {"status" => "no_split", "size" => 13, "reason" => "one PR"},
+      {"status" => "no_split", "size" => 8},
+      {"status" => "split", "parts" => PARTS.first(1)},
+      {"status" => "split", "parts" => [PARTS.first, PARTS.first]},
+      {"status" => "split", "parts" => [PARTS.first, PARTS.last.merge("size" => "13")]}].each do |invalid|
+      splitter(invalid).run(task)
+      assert_equal "splitting", task.state
+      assert task.retry_at
+    end
+    assert_equal 13, @state.estimate(7)[:size]
+    assert_empty @github.labels
+    assert_empty @github.created
+  end
+
+  def test_correcting_a_13_updates_the_label_and_both_records_before_work
+    @state.save_assessment(7, status: "split", reason: "large", comment: nil, signature: "s", size: 13)
+    @state.start_estimate(7, size: 13, basis: "three areas", at: 100)
+    reason = "The model and its tests make one verifiable PoC."
+    splitter({"status" => "no_split", "size" => 8, "reason" => reason}).run(task)
+    assert_equal "implementing", task.state
+    assert_equal [[7, "size:8"]], @github.labels
+    assert_equal ["ready", 8, reason], @state.assessment(7).values_at(:status, :size, :size_basis)
+    estimate = @state.estimate(7)
+    assert_equal [8, reason, 100], estimate.values_at(:size, :basis, :started_at)
+    assert_equal 30, estimate.dig(:effort, "seconds", "splitter")
+  end
+
+  def test_failed_relabelling_does_not_start_work_with_a_13
+    @state.start_estimate(7, size: 13, basis: "three areas")
+    def @github.sync_issue_state_label(*) = raise("no route to host")
+    assert_raises(RuntimeError) { splitter({"status" => "no_split", "size" => 5, "reason" => "one PR"}).run(task) }
+    assert_equal "splitting", task.state
+    assert_equal 13, @state.estimate(7)[:size]
   end
 
   def test_where_to_cut_can_be_asked_and_the_answer_resumes_splitting

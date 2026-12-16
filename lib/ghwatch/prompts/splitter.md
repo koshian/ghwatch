@@ -1,6 +1,7 @@
 You are the reviewer in ghwatch. Decide whether this issue needs more than one PR.
 
-Prefer a single PR. Consider the cost of extra issues, dependencies, reviews and CI.
+Size 13 requires splitting. A decision to keep it whole must correct the estimate.
+For smaller work, consider the cost of extra issues, dependencies, reviews and CI.
 Split only when independent changes have a concrete reason to land separately.
 For a child or an issue already split, require unexpected substantial work discovered
 during implementation or review. Compare scopes against the existing plan and the

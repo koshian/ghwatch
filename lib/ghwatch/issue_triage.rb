@@ -41,6 +41,7 @@ module Ghwatch
       return if candidates.empty?
 
       @split_children = candidates.select { |issue| Github.split_part?(issue) }.map { |issue| issue["number"] }
+      @labelled_13 = candidates.select { |issue| Estimates.labelled_size(issue) == Estimates::SPLIT }.map { |issue| issue["number"] }
       previous = candidates.to_h { |summary| [summary["number"], @state.assessment(summary["number"])] }
       # The issue list says when each issue last changed; one unchanged since
       # it was judged need not be read again.
@@ -129,6 +130,8 @@ module Ghwatch
 
     # Whether an assessment still holds for an issue that did not change.
     def current?(number, previous)
+      return false if START_STATUSES.include?(previous[:status]) && invalid_size?(number, previous)
+
       assessed = previous[:updated_at].to_i
       return false if Time.now.to_i - assessed >= @config.reassess_after
       # The milestones worked on changed since: what was put off may be due.
@@ -154,7 +157,19 @@ module Ghwatch
     end
 
     def ready_numbers(numbers, previous)
-      numbers.select { |number| START_STATUSES.include?(previous[number]&.fetch(:status)) }.sort
+      numbers.select do |number|
+        START_STATUSES.include?(previous[number]&.fetch(:status)) && !invalid_size?(number, previous[number])
+      end.sort
+    end
+
+    # Issue content signatures ignore label edits. A newly applied size:13
+    # invalidates a smaller assessment even if nothing in the body changed.
+    def invalid_size?(number, assessment)
+      if assessment[:size] == Estimates::SPLIT
+        @split_children.include?(number)
+      else
+        @labelled_13.include?(number)
+      end
     end
 
     # The latest merge or issue close, read once per run.
@@ -247,13 +262,21 @@ module Ghwatch
           comment = nil
         end
 
+        labelled = Estimates.labelled_size(issue)
         size = Estimates.size(assessment["size"])
+        size ||= labelled || previous&.dig(:size) if START_STATUSES.include?(status)
         size_basis = assessment["size_basis"]&.to_s
+        size_basis ||= previous&.dig(:size_basis) if size == previous&.dig(:size)
         # A part already has a reviewable scope. Only discoveries during
         # implementation or review can justify splitting it again.
-        if status == "split" && Github.split_part?(issue)
-          status = "ready"
-        elsif status == "ready" && size && size >= Estimates::SPLIT && !Github.split_part?(issue)
+        if Github.split_part?(issue)
+          if size == Estimates::SPLIT && START_STATUSES.include?(status)
+            @log.warn("[issue-#{number}] a split child needs its own estimate below 13; judging it again next time")
+            next
+          end
+          size = nil if size == Estimates::SPLIT
+          status = "ready" if status == "split"
+        elsif status == "ready" && size == Estimates::SPLIT
           @log.info("[issue-#{number}] triage estimated size #{size}; it is split before work starts")
           status = "split"
         end
@@ -304,6 +327,12 @@ module Ghwatch
           issue = @github.issue(number)
         end
 
+        # A failed correction must not leave a single PR running under size:13.
+        correcting = labelled == Estimates::SPLIT && size && size < Estimates::SPLIT
+        if correcting
+          Estimates.label_size(@github, number, size)
+          @labelled_13&.delete(number)
+        end
         @state.save_assessment(
           number,
           status: status,
@@ -315,7 +344,7 @@ module Ghwatch
           size: size,
           size_basis: size_basis
         )
-        label_size(number, size) if size && size != previous&.fetch(:size, nil)
+        label_size(number, size) if !correcting && size && size != previous&.fetch(:size, nil)
         # Release note sections sort the changes still to be made.
         @categories&.apply(number, assessment["category"]) unless %w[close skip].include?(status) || assessment["category"].nil?
       end
@@ -427,9 +456,9 @@ module Ghwatch
     end
 
     def start_issue(number)
-      branch, worktree = @worktrees.prepare(number)
       assessment = @state.assessment(number)
-      split = !@split_children&.include?(number) && (assessment&.fetch(:status, nil) == "split" || worked_on_before?(number))
+      branch, worktree = @worktrees.prepare(number)
+      split = !@split_children.include?(number) && (assessment[:size] == Estimates::SPLIT || assessment[:status] == "split" || worked_on_before?(number))
       task = Task.for_issue(number, branch: branch, worktree: worktree, state: split ? Task::SPLITTING : "implementing")
       task.retry_at = Time.now.to_i
       task.metadata["started_at"] = Time.now.to_i

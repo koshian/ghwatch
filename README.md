@@ -713,10 +713,13 @@ Triage estimates how much work each issue with work left takes, all its PRs toge
 developer would spend it, on 1, 2, 3, 5, 8 and 13: 1 is done right away, 5 takes about half a
 day (5 to 6 hours), and 13 is too large for one PR. The numbers between them are kept for when
 it cannot choose. The estimate goes on the issue as a `size:N` label; a maintainer may change
-the label, and triage keeps it unless the issue's scope changes. A top-level issue estimated
-at 13 goes to the splitter for review.
+the label, and triage keeps it unless the issue's scope changes. Size 13 requires
+splitting. If the splitter finds the estimate was too high, it must give a smaller
+estimate and explain why one PR suffices. Before implementation starts, ghwatch
+updates the size label and both stored estimates, keeping the effort already recorded.
+A missing correction or an invalid split plan leaves the task with the splitter.
 
-An issue keeps the estimate it was first started with. ghwatch adds up the time each agent
+An issue keeps its estimate once implementation starts. ghwatch adds up the time each agent
 role spent on it and the PRs it took, across all of them. When the finalizer closes the issue,
 it judges on the same scale what the work turned out to be, and ghwatch labels it `actual:N`
 and `estimate:hit`, `estimate:under` (it took more) or `estimate:over` (it took less). Closed
@@ -726,11 +729,13 @@ in the state database's `estimates` table.
 
 ### Splitting issues
 
-ghwatch prefers one PR per issue, including size 8. Triage recommends a split for a
-top-level issue at size 13 or when there is a concrete benefit to merging and verifying
+ghwatch prefers one PR per issue, including size 8. Triage sends a top-level issue
+to the splitter at size 13 or when there is a concrete benefit to merging and verifying
 changes separately. Such an issue is assessed `split` (labelled `ghwatch:needs-split`),
-and its task starts in `splitting`. A child issue goes directly to the worker once ready,
-even at size 13 or after a previous PR.
+and its task starts in `splitting`. Each child must fit a single PR. A proposed child
+of size 13 sends the plan back for revision before any children are filed. Triage
+reassesses a child estimated at 13 and sends it directly to the worker once ready
+with a smaller estimate, even after a previous PR.
 
 How to cut it is the reviewer's decision, since it reviews the parts: the `splitter` role
 runs with the reviewer's models (configure `[roles.splitter]` to change them) and reads the

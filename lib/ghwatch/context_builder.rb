@@ -155,7 +155,8 @@ module Ghwatch
     def splitter(task:, issue:, estimate:, pull_request: nil, categories: nil)
       <<~TEXT
         #{splitter_situation(task, pull_request)}
-        Prefer one PR. Check the issue's scope against the code and discussion.
+        Check the issue's scope against the code and discussion. Size 13 requires
+        a split unless you correct the estimate to a smaller size and explain why.
         #{SPLIT_PART_NOTE}
         Compare the proposal with relatedIssues, including the parent's retained work,
         sibling scopes and existing children. Keep their dependencies valid. Choose

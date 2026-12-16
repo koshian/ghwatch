@@ -50,6 +50,9 @@ module Ghwatch
 
         case data["status"]
         when "split", "split_rest"
+          if Array(data["parts"]).any? { |part| part.is_a?(Hash) && Estimates.size(part["size"]) == Estimates::SPLIT }
+            return refuse(task, "each proposed child must be smaller than 13")
+          end
           if (reason = reject_split(issue, data))
             return decline(task, reason)
           end
@@ -127,6 +130,20 @@ module Ghwatch
       # One PR will do. Asked during the work, the answer is remembered so
       # the worker and the reviewer do not ask again.
       def keep_whole(task, data)
+        number = task.issue_number
+        estimate = @state.estimate(number)
+        if estimate&.dig(:verdict) != "split" &&
+            (estimate&.dig(:size) == Estimates::SPLIT || @state.assessment(number)&.dig(:size) == Estimates::SPLIT)
+          size = Estimates.size(data["size"])
+          reason = data["reason"].to_s.strip
+          unless data["status"] == "no_split" && size && size < Estimates::SPLIT && !reason.empty?
+            return refuse(task, "size 13 requires a split or an explicit smaller estimate with a reason")
+          end
+
+          Estimates.label_size(@github, number, size)
+          @state.revise_split_estimate(number, size: size, basis: reason)
+          @log.info("[#{task.id}] corrected size 13 to #{size}: #{reason}")
+        end
         if during_work?(task)
           task.metadata["split_declined"] = data["reason"].to_s.strip
           @log.info("[#{task.id}] the splitter kept the issue whole: #{data["reason"]}")
@@ -137,10 +154,7 @@ module Ghwatch
 
       def split(task, issue, data, outcome)
         parts = parts_from(data, kept: false)
-        if parts.size < 2
-          @log.info("[#{task.id}] the splitter returned #{parts.size} part(s); working on the issue as one")
-          return keep_whole(task, data)
-        end
+        return keep_whole(task, data) if parts.size < 2
 
         numbers = file_parts(task, issue, parts, outcome)
         post_plan_once(task, issue, parts, numbers, data, outcome)
