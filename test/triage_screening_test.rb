@@ -43,7 +43,11 @@ class TriageScreeningTest < Minitest::Test
 
     def closed_issues = @closed_issues ||= []
 
-    def close_issue(number, **) = closed_issues << number
+    def close_issue(number, **)
+      closed_issues << number
+      closed[number] = true
+      issues.delete(number)
+    end
 
     def labels = @labels ||= []
 
@@ -348,6 +352,82 @@ class TriageScreeningTest < Minitest::Test
     assert_includes @state.assessment(1)[:reason], "waits for #5"
     assert_equal "deferred", @state.assessment(2)[:status], "it depends on #5"
     assert_equal "ready", @state.assessment(3)[:status], "#6 is closed"
+    assert_equal [3], @state.started
+  end
+
+  def test_closing_a_split_refreshes_its_cached_state_for_a_sibling_in_the_same_run
+    tracker = {"body" => "- [ ] #2\n- [ ] #3\n<!-- ghwatch:split-plan:x -->"}
+    nested = {"body" => "- [ ] #4\n<!-- ghwatch:split-plan:y -->"}
+    child = issue(3, body: "親 Issue: [#1](url) (2/2)\n依存: [#2](url)\n<!-- ghwatch:split-part:z -->")
+    @github.issues = {1 => issue(1).merge("comments" => [tracker]), 2 => issue(2).merge("comments" => [nested]), 3 => child}
+    @github.closed[4] = true
+    @state.save_assessment(3, status: "deferred", reason: "#2 open", comment: nil, signature: "old")
+    client = Client.new(1 => ["followup", 0.99], 3 => ["deferred", 0.99])
+    roles = Roles.new { assessed([3], status: "ready") }
+    triage(roles, client).run
+
+    assert_equal [2], @github.closed_issues
+    assert_equal [1], client.calls
+    candidate = JSON.parse(roles.contexts.first[/Candidates:\n(.*)\z/m, 1]).first
+    assert_equal 3, candidate["number"]
+    assert_equal "closed", candidate["referenced"].find { |item| item["number"] == 2 }["state"]
+    assert_equal [3], @state.started
+  end
+
+  def test_completed_dependencies_break_an_old_cached_wait_only_once
+    child = issue(3, body: "Parent: #1\nDepends on: #2\n<!-- ghwatch:split-part:z -->").merge("updatedAt" => "same")
+    @github.issues = {3 => child}
+    @github.closed[2] = true
+    @state.save_assessment(3, status: "deferred", reason: "#2 open", comment: nil,
+      signature: @github.issue_content_signature(child), issue_updated_at: "same")
+    client = Client.new(3 => ["deferred", 0.99])
+    roles = Roles.new { assessed([3]) }
+    runner = triage(roles, client)
+    2.times { runner.run }
+
+    assert_empty client.calls
+    assert_equal 1, roles.calls.size
+    assert_equal "llm", @state.assessment(3)[:reason]
+    assert_empty @state.started, "the LLM can still identify another reason to wait"
+  end
+
+  def test_screening_can_keep_a_wait_until_the_last_dependency_closes
+    child = issue(3, body: "Parent: #1\nDepends on: #2, #4\n<!-- ghwatch:split-part:z -->").merge("updatedAt" => "same")
+    @github.issues = {2 => issue(2), 3 => child}
+    @github.closed[4] = true
+    @state.save_assessment(3, status: "deferred", reason: "#2 open", comment: nil, signature: "old")
+    client = Client.new(2 => ["skip", 0.99], 3 => ["deferred", 0.99])
+    roles = Roles.new { assessed([3], status: "ready") }
+    runner = triage(roles, client)
+    2.times { runner.run }
+    assert_equal [2, 3], client.calls
+    assert_empty roles.calls
+    assert_empty @state.started
+
+    @github.close_issue(2)
+    runner.run
+    assert_equal [2, 3], client.calls
+    assert_equal [3], @state.started
+  end
+
+  def test_a_dependency_closed_by_the_llm_expires_the_wait_it_judged_while_open
+    child = issue(3, body: "Parent: #1\nDepends on: #2\n<!-- ghwatch:split-part:z -->").merge("updatedAt" => "same")
+    @github.issues = {2 => issue(2, body: "Tracking #4"), 3 => child}
+    @github.closed[4] = true
+    client = Client.new(2 => ["close", 0.99], 3 => ["deferred", 0.99])
+    roles = Roles.new do
+      if @github.closed[2]
+        assessed([3], status: "ready")
+      else
+        {"assessments" => [{"issue" => 2, "status" => "close", "reason" => "done", "comment" => "Done."},
+          {"issue" => 3, "status" => "deferred", "reason" => "#2 open"}]}
+      end
+    end
+    runner = triage(roles, client)
+    runner.run
+    assert_equal [2], @github.closed_issues
+    assert_empty @state.started
+    runner.run
     assert_equal [3], @state.started
   end
 

@@ -25,6 +25,13 @@ class IssueReferencesTest < Minitest::Test
     assert_equal [3, 5], numbers
   end
 
+  def test_explicit_split_dependencies_take_priority_over_background_mentions
+    body = "#{(200..229).map { |n| "##{n}" }.join(" ")}\nDepends on: #5, #6\n<!-- ghwatch:split-part:x -->"
+    numbers, = references(body)
+    assert_equal [5, 6], numbers.first(2)
+    assert_equal Ghwatch::IssueReferences::MAX, numbers.size
+  end
+
   def test_a_parent_issue_with_many_mentions_still_sees_its_last_child
     body = "#{(200..229).map { |n| "##{n}" }.join(" ")}\n\n## Tracking\n- [x] #262\n- [ ] #622\n- [ ] #623\n"
     numbers, = references(body)

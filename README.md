@@ -658,9 +658,11 @@ up on the next idle poll. It runs in up to three stages and skips work it has al
 1. An issue unchanged since its last assessment is not judged again until
    `triage.reassess_after` (default `1d`) has passed. Unchanged means the same state,
    title, body and comments; ghwatch relabeling an issue does not count, and an issue
-   whose `updatedAt` in the issue list is the one last seen is not read at all. An issue
-   that is still open after its task finished (reopened, or waiting for verification) is
-   judged again. A `deferred` or `followup` issue is also judged again after any PR
+   whose `updatedAt` in the issue list is the one last seen usually needs no further read.
+   A split part is reassessed when a declared dependency appears in or disappears
+   from the open issue list. ghwatch checks the dependency itself to verify completion.
+   An issue that is still open after its task finished (reopened, or waiting for
+   verification) is judged again. A `deferred` or `followup` issue is also judged again after any PR
    merge or issue close, since that is usually what it waits for. An unchanged
    `ready` issue starts as soon as a worker slot opens. Issues that are ready start oldest
    (lowest number) first; the model decides which are ready, not the order.
@@ -674,12 +676,16 @@ up on the next idle poll. It runs in up to three stages and skips work it has al
    it waits for, so the LLM decides when an issue starts to wait. Issues it would start or comment on, issues with
    a `blocked` or `discussion` conversation under way, issues that mention an issue or PR
    closed or merged since their last assessment (the wait may be over, and the model tends
-   to keep it), and large issues go on. If the API
+   to keep it), and large issues go on. A split part whose declared dependencies are
+   all completed goes straight to the LLM even if its parent is still open or the
+   dependencies finished before the last assessment. If the API
    key (`TYPESAFE_API_KEY` by default) is missing or the call fails, everything goes on.
    Screening is off by default because the API is paid and needs a key.
 3. The triage role (an LLM, with model fallbacks as for any role) judges the rest. It is
    given the same states of what each issue mentions as `#N`. Up to 30 mentions are looked
-   up per issue, task list items (`- [ ] #N`, such as a parent issue's children) first.
+   up per issue, prioritizing task list items (`- [ ] #N`) and then declared split
+   dependencies. When ghwatch closes an issue, it discards the cached state so the
+   next lookup in the same run sees the change.
 
 To plan work by milestone, list the ones to work on now in `triage.active_milestones`. An
 Issue in any other milestone is left for later: triage does not read it, so it never starts,

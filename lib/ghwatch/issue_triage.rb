@@ -48,7 +48,7 @@ module Ghwatch
       quiet, maybe = candidates.partition do |summary|
         assessment = previous[summary["number"]]
         assessment && summary["updatedAt"] && assessment[:issue_updated_at] == summary["updatedAt"] &&
-          assessment[:issue_signature].to_s.end_with?(parent_suffix(summary)) &&
+          assessment[:issue_signature].to_s.end_with?(dependency_suffix(summary)) &&
           current?(summary["number"], assessment)
       end
       details = maybe.map { |summary| @github.issue(summary["number"]) }
@@ -119,13 +119,17 @@ module Ghwatch
       "unknown"
     end
 
-    def parent_suffix(issue)
-      work = parent_work(issue)
-      work ? ":#{JSON.generate(work)}" : ""
+    # A dependency can close or reopen without changing the child's updatedAt.
+    # The open list is capped, so use it only to expire cached assessments.
+    def dependency_suffix(issue)
+      dependencies = Github.split_dependencies(issue)
+      return "" if dependencies.empty?
+
+      ":#{JSON.generate([parent_work(issue), dependencies & @open_issue_numbers])}"
     end
 
     def assessment_signature(issue)
-      @github.issue_content_signature(issue) + parent_suffix(issue)
+      @github.issue_content_signature(issue) + dependency_suffix(issue)
     end
 
     # Whether an assessment still holds for an issue that did not change.
@@ -209,8 +213,14 @@ module Ghwatch
     def screen(issues, previous, references)
       return issues unless @screening.enabled? && !issues.empty?
 
-      # Screening sees only the open parent, not the work it kept.
-      fresh = issues.reject { |issue| parent_work(issue) || before_milestones?(previous[issue["number"]]) }
+      # An open tracker can mislead screening even after every dependency
+      # finished, including before the last assessment.
+      fresh = issues.reject do |issue|
+        next true if parent_work(issue) || before_milestones?(previous[issue["number"]])
+
+        dependencies = Github.split_dependencies(issue)
+        dependencies.any? && (dependencies - completed_numbers(references.for(issue))).empty?
+      end
       return issues if fresh.empty?
 
       settled = @screening.settle(fresh, open_pull_requests: @github.open_pull_requests, previous: previous,
@@ -222,7 +232,7 @@ module Ghwatch
         prior = previous[number]
         reason = (prior && prior[:status] == decision[:status]) ? prior[:reason] : "settled by #{decision[:model]} screening"
         @state.save_assessment(number, status: decision[:status], reason: reason, comment: nil,
-          signature: @github.issue_content_signature(issue), at: assessed_at, issue_updated_at: issue["updatedAt"])
+          signature: assessment_signature(issue), at: assessed_at, issue_updated_at: issue["updatedAt"])
         true
       end
     end
@@ -231,7 +241,9 @@ module Ghwatch
 
     def candidate_issues
       active_issue_numbers = @state.tasks.reject(&:done?).filter_map(&:issue_number)
-      candidates = @github.open_issues.reject do |issue|
+      open_issues = @github.open_issues
+      @open_issue_numbers = open_issues.map { |issue| issue["number"] }
+      candidates = open_issues.reject do |issue|
         active_issue_numbers.include?(issue["number"]) || Github.hands_off?(issue, viewer: -> { @github.viewer_login }) ||
           Github.later_milestone?(issue, active: @config.active_milestones)
       end
@@ -306,7 +318,7 @@ module Ghwatch
 
         if status == "close"
           if closable?(issue, references)
-            @github.close_issue(number, comment: comment, model_signature: outcome.signature)
+            close_issue(number, references, comment: comment, model_signature: outcome.signature)
             @log.info("[issue-#{number}] closed by triage: #{reason}")
           else
             @log.info("[issue-#{number}] triage would close it, but neither are all its mentioned issues closed " \
@@ -358,6 +370,15 @@ module Ghwatch
 
     def split_parts(issue) = Github.split_plan_parts(Github.split_plan(issue["comments"]))
 
+    def completed_numbers(referenced)
+      referenced.filter_map { |item| item["number"] if item["state"] == "closed" && item["closedAs"] == "completed" }
+    end
+
+    def close_issue(number, references, comment:, model_signature:)
+      @github.close_issue(number, comment: comment, model_signature: model_signature)
+      references&.invalidate(number)
+    end
+
     # A split issue whose parts are all completed is closed here, whatever a
     # model would say: one that reads it as ready would redo the parts.
     # Returns the issues left to judge.
@@ -366,15 +387,15 @@ module Ghwatch
         parts = split_parts(issue)
         next false if parts.empty?
 
-        completed = references.for(issue).select { |item| item["state"] == "closed" && item["closedAs"] == "completed" }
-          .map { |item| item["number"] }
-        next false unless (parts - completed).empty?
+        next false unless (parts - completed_numbers(references.for(issue))).empty?
 
         number = issue["number"]
         list = parts.map { |part| "##{part}" }.join(", ")
         comment = japanese? ? "分けた Issue (#{list}) がすべて完了したので、この Issue を閉じます。" :
           "The issues this one was split into (#{list}) are all completed, so this issue is closed."
-        @github.close_issue(number, comment: comment, model_signature: "ghwatch")
+        close_issue(number, references, comment: comment, model_signature: "ghwatch")
+        # Only closes before judging belong in the snapshot the models see.
+        @open_issue_numbers.delete(number)
         @log.info("[issue-#{number}] closed: its parts #{list} are all completed")
         @state.save_assessment(number, status: "close", reason: "its parts #{list} are all completed", comment: nil,
           signature: @github.issue_content_signature(issue), at: assessed_at, issue_updated_at: issue["updatedAt"])
@@ -394,7 +415,7 @@ module Ghwatch
     def split_wait(issue, references)
       return nil unless references
 
-      waits = (Github.split_plan_parts(Github.split_plan(issue["comments"])) + Github.split_dependencies(issue)).uniq
+      waits = (split_parts(issue) + Github.split_dependencies(issue)).uniq
       return nil if waits.empty?
 
       work = parent_work(issue)
@@ -416,7 +437,7 @@ module Ghwatch
     def closable?(issue, references)
       referenced = references ? references.for(issue).select { |item| item["kind"] == "issue" } : []
       parts = split_parts(issue)
-      completed = referenced.select { |item| item["state"] == "closed" && item["closedAs"] == "completed" }.map { |item| item["number"] }
+      completed = completed_numbers(referenced)
       if parts.any?
         return false if referenced.any? { |item| parts.include?(item["number"]) && item["state"] == "open" }
         return false unless (parts - referenced.map { |item| item["number"] }).empty?
