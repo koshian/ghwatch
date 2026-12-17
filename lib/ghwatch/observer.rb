@@ -86,9 +86,7 @@ module Ghwatch
 
     def reimplement?(task, pr)
       Github.labelled?(pr, Github::REIMPLEMENT_LABEL) && !Github.no_merge?(pr) &&
-        task.issue_number && !task.metadata["external_pr"] && !task.metadata["review_only"] &&
-        task.metadata["worker_pr"] == pr["number"] && task.pr_number == pr["number"] &&
-        task.branch == pr["headRefName"] && @github.own_branch?(pr)
+        task.worker_pull_request?(pr) && @github.own_branch?(pr)
     end
 
     def conflicting?(pull_request)

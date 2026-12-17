@@ -52,7 +52,7 @@ module Ghwatch
         worktree. Resume from current repository and GitHub state rather than starting over.
         #{if (discarded = task.metadata["discarded_pr"])
             "PR ##{discarded} was discarded for excessive complexity. Read its closing comments, review and test evidence. " \
-              "Keep the regression coverage, design the smallest solution independently and do not restore the discarded implementation."
+              "Check the proposed simpler design against those findings. Keep the regression coverage and do not restore the discarded implementation."
           end}
 
         You may edit files, run tests, commit, push, and create or update the task's pull request.
@@ -81,7 +81,7 @@ module Ghwatch
       TEXT
     end
 
-    def reviewer(task:, issue:, pull_request:, role: "reviewer", categories: nil)
+    def reviewer(task:, issue:, pull_request:, role: "reviewer", categories: nil, allow_reimplementation: false)
       <<~TEXT
         Review the pull request as an independent reviewer. Read AGENTS.md and relevant project
         specifications. Inspect the current PR diff, CI/check state, review discussion, and the
@@ -125,6 +125,9 @@ module Ghwatch
         #{split_declined(task)}
         #{release_categories(categories, :reviewer)}
         #{changes_since_review(task, pull_request, role)}
+        #{if role == "deep_reviewer"
+            allow_reimplementation ? "This worker PR permits reimplement once for this issue." : "Do not return reimplement for this PR. Review it in place."
+          end}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
         human testing needs a test build, first check for a matching run for this commit
@@ -303,8 +306,8 @@ module Ghwatch
           `git diff #{reviewed} #{head}`. A merge of the base branch brings in changes that are
           not this PR's; leave those out.
         - Read the code those changes affect, such as callers and shared state, as far as needed
-          to judge them. Review the whole PR again only when the changes rework its design or a
-          person asks for it, and say why.
+          to judge them. Review the whole PR again when the changes rework its design, a person
+          asks for it, or the deep reviewer is investigating excessive complexity. Say why.
         - Run the builds, tests and GUI checks those changes can affect. Do not repeat scenarios
           they cannot affect; refer to the earlier review for those results.
         - Report the angles you are asked to evaluate for these changes.

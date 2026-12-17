@@ -46,9 +46,10 @@ module Ghwatch
         refresh_final(task, pull_request)
         return if skip_repeat_review(task, snapshot, pull_request)
 
+        permitted = role == "deep_reviewer" && can_reimplement?(task, snapshot)
         workspace = review_workspace(task, pull_request) or return
         context = @context_builder.reviewer(task: task, issue: issue, pull_request: pull_request, role: role,
-          categories: category_list)
+          categories: category_list, allow_reimplementation: permitted)
         outcome = begin
           @roles.run(role, context: context, cwd: workspace, task: task)
         ensure
@@ -62,7 +63,8 @@ module Ghwatch
           return
         end
 
-        current = TaskSnapshot.capture(task: task, github: @github).pull_request
+        latest = TaskSnapshot.capture(task: task, github: @github)
+        current = latest.pull_request
         unless current && current["headRefOid"] == pull_request.fetch("headRefOid") && current["state"] == "OPEN"
           task.last_error = "PR changed during review; retry against its current head"
           decide(task, role, "pr_changed")
@@ -79,7 +81,14 @@ module Ghwatch
         end
 
         task.clear_retry
-        apply_result(task, current, outcome, workspace: workspace)
+        if outcome.data["status"] != "reimplement"
+          apply_result(task, current, outcome, workspace: workspace)
+        elsif permitted && unchanged_for_restart?(task, snapshot, latest)
+          request_reimplementation(task, latest, outcome)
+        else
+          @log.warn("[#{task.id}] reimplementation unavailable or review stale, leaving PR open")
+          decide(task, role, "pr_changed")
+        end
         @state.save_task(task)
       end
 
@@ -123,6 +132,66 @@ module Ghwatch
       end
 
       private
+
+      def can_reimplement?(task, snapshot, labelled: false)
+        issue = snapshot.issue
+        pr = snapshot.pull_request
+        return false unless pr && task.worker_pull_request?(pr) && issue&.dig("state") == "OPEN"
+        return false unless pr["state"] == "OPEN" && !pr["isDraft"] && !pr["mergedAt"] && pr["headRefOid"]
+        return false unless Github.labelled?(pr, Github::REIMPLEMENT_LABEL) == labelled
+        return false if [issue, pr].any? { |item| Github.no_merge?(item) || Github.hands_off?(item, viewer: -> { @github.viewer_login }) }
+
+        pr.dig("headRepository", "nameWithOwner") == @github.repo_name &&
+          pr["baseRefName"] == @github.default_branch && !@state.setting("auto_reimplemented:#{task.issue_number}")
+      end
+
+      # Ignore only the handoff we just posted. A new review, reply, push or
+      # change in scope invalidates the decision, including during labelling.
+      def unchanged_for_restart?(task, reviewed, latest, marker: nil)
+        return false unless can_reimplement?(task, latest, labelled: !marker.nil?)
+        return false unless reviewed.issue_signature == latest.issue_signature
+
+        pr = latest.pull_request
+        return false unless pr.values_at("title", "body") == reviewed.pull_request.values_at("title", "body")
+
+        if marker
+          comments = Array(pr["comments"])
+          others = comments.reject { |c| c["body"].to_s.include?(marker) }
+          return false unless others.size == comments.size - 1
+
+          pr = pr.merge("comments" => others)
+        end
+        reviewed.review_signature == @github.review_signature(pr)
+      end
+
+      def request_reimplementation(task, reviewed, outcome)
+        data = with_found_issues(task, outcome.data, outcome) or return
+        body = data.values_at(*Result::REIMPLEMENT_FIELDS).join("\n\n")
+        marker = post_review_body(task, body, outcome, kind: "reimplement") or raise "missing reimplementation comment marker"
+        close_for_reimplementation(task, reviewed, marker)
+        decide(task, "deep_reviewer", "pr_changed")
+      end
+
+      def close_for_reimplementation(task, reviewed, marker)
+        number = task.pr_number
+        @github.add_issue_label(number, Github::REIMPLEMENT_LABEL, color: "d4c5f9",
+          description: "Start over from the default branch when this worker PR closes unmerged")
+        latest = TaskSnapshot.capture(task: task, github: @github)
+        if unchanged_for_restart?(task, reviewed, latest, marker: marker)
+          # Reserve before closing. A timeout may still mean GitHub closed the
+          # PR. The observer handles the actual restart only after seeing it.
+          @state.set_setting("auto_reimplemented:#{task.issue_number}", number)
+          @github.close_pull_request(number)
+        elsif latest.pull_request&.dig("state") == "OPEN"
+          @github.remove_issue_label(number, Github::REIMPLEMENT_LABEL)
+        end
+      rescue
+        # A stranded label on an open PR would block merges indefinitely.
+        if @github.pull_request(number)&.dig("state") == "OPEN"
+          @github.remove_issue_label(number, Github::REIMPLEMENT_LABEL)
+        end
+        raise
+      end
 
       # Run at the start of review so a transient CLI error retries the
       # handoff without asking the worker to repeat the implementation.

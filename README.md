@@ -176,11 +176,25 @@ and a note on the Issue lets triage judge what is left.
 
 ### Starting over when a PR has grown too complex
 
-For a PR opened by the worker for an issue, leave the issue open. Add
+From the first review, disproportionate production code, duplicated work,
+new state or abstractions and accumulating special cases prompt a deep review.
+The deep reviewer checks the existing code and verifies constraints before
+proposing a simpler approach. It requests changes in place where possible
+and asks a person about unresolved requirements.
+
+The deep reviewer can return `reimplement` once per issue for a worker PR
+targeting the repository's default branch. It must explain why starting over
+is preferable, give evidence and a concrete simpler design that meets the
+same requirements, and identify regression tests to preserve. Size and review
+count alone never trigger a restart. ghwatch posts the handoff on the PR,
+adds `ghwatch:reimplement`, rechecks the issue and PR, and closes the PR
+unmerged. The local state database records the automatic close attempt even
+if the issue is later reopened.
+
+Maintainers can also start over manually. Leave the issue open, add
 `ghwatch:reimplement` to the PR, then close it without merging. Include the
 reason, useful test results and any design constraints in the closing comment.
-Create the label once in the repository if needed. Only maintainers should
-choose this path. Repeated review requests alone never trigger it.
+Create the label once in the repository if needed.
 
 The label blocks automatic merging. On close, ghwatch links the old PR from
 the issue and gives the worker a fresh branch from the latest default branch
@@ -600,7 +614,9 @@ code only for real defects within the issue's scope. Once a role has reviewed a 
 tells it the commit it reviewed, and its later reviews read and verify what came after that
 commit instead of the whole PR, unless the changes rework the design or a person asks. A
 normal review does not count for the deep reviewer, which sees the whole PR at least once.
-Only a defect or regression the PR
+When investigating excessive complexity, the deep reviewer considers the whole
+design even during a re-review. See [Starting over](#starting-over-when-a-pr-has-grown-too-complex).
+Otherwise, only a defect or regression the PR
 introduces or worsens, or an unmet completion condition of the issue, blocks a PR. Problems
 the base branch already has, and rare failure paths outside the issue that lose no data in
 ordinary use, are filed as separate issues and linked in the review (`file_found_issues`,

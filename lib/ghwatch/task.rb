@@ -69,6 +69,11 @@ module Ghwatch
       self.attempts ||= 0
     end
 
+    def worker_pull_request?(pr)
+      issue_number && pr_number && branch && !metadata["external_pr"] && !metadata["review_only"] &&
+        metadata["worker_pr"] == pr_number && pr_number == pr["number"] && branch == pr["headRefName"]
+    end
+
     def to_row
       {
         id: id,

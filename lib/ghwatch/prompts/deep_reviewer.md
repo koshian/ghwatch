@@ -39,5 +39,5 @@ When the PR went back to the worker before, the context lists the earlier rounds
 findings about the PR's main subject from findings about mechanisms added while answering
 earlier rounds, and weigh both as the result instructions describe.
 
-When the context names the commit this role last reviewed, this review covers what came after
-it, as the context describes, rather than the whole PR again.
+When the context names the commit this role last reviewed, focus on what came after it.
+For suspected excess complexity, check the design of the whole PR even on a later pass.

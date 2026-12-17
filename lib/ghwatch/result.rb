@@ -320,8 +320,52 @@ module Ghwatch
       Keep it short and concrete; link the PR for details instead of repeating the review.
     TEXT
 
+    REIMPLEMENT_FIELDS = %w[body reason evidence alternative regression_tests].freeze
+
+    def validate_reimplementation(role, data)
+      return unless data["status"] == "reimplement"
+
+      raise ProtocolError, "only deep_reviewer can request reimplementation" unless role.to_s == "deep_reviewer"
+      raise ProtocolError, "cannot reimplement a no-merge PR" if data["no_merge"]
+      REIMPLEMENT_FIELDS.each do |key|
+        value = data[key]
+        raise ProtocolError, "reimplement requires #{key}" unless value.is_a?(String) && !value.strip.empty?
+      end
+    end
+
+    COMPLEXITY_REVIEW = <<~TEXT
+      From the first review, check for production changes disproportionate to the issue,
+      parallel state, new abstractions, duplicated behavior and special cases added for a
+      regression. Discount tests, documentation, generated code and mechanical formatting.
+      Size alone never justifies discarding a PR.
+    TEXT
+
+    REIMPLEMENT_REVIEW = <<~TEXT
+      For those signs, investigate the whole design even on an incremental review. Compare
+      with the base implementation. Check existing facilities and which layer owns the
+      behavior. Verify claimed constraints against code, tests or a focused experiment.
+      If the extra complexity is justified, proceed normally. Prefer changes_requested
+      for a concrete simplification in place. Use waiting_for_human_input if requirements
+      need a person's decision. Never drop requirements or block on stylistic preference.
+
+      Only when the context explicitly permits it, return reimplement if you have verified
+      a substantially simpler solution to the same issue and starting from the default
+      branch is safer or simpler than revising this PR. No previous review round is needed.
+      For reimplement, identify the unnecessary mechanism in body. ghwatch posts body,
+      reason, evidence, alternative and regression_tests together before closing the PR.
+      Write all five as self-contained paragraphs in the configured language.
+    TEXT
+
+    REIMPLEMENT_EXAMPLE = <<~TEXT
+      "reason": "for reimplement: why starting fresh beats simplifying in place, otherwise a short internal reason",
+      "evidence": "for reimplement: observations from the investigation and verified constraints",
+      "alternative": "for reimplement: concrete smaller design, what to reuse or remove and where",
+      "regression_tests": "for reimplement: specific behaviors and tests to preserve or add"
+    TEXT
+
     def reviewer_contract(role)
-      deep_option = (role.to_s == "reviewer") ? "|deep_review" : ""
+      deep = role.to_s == "deep_reviewer"
+      deep_option = deep ? "|reimplement" : "|deep_review"
       <<~TEXT
         #{HUMAN_TEST}
         Classify failed PR checks and final workflow jobs together. Inspect job logs,
@@ -370,7 +414,7 @@ module Ghwatch
             "repeats_theme": false,
             "options": ["when repeats_theme: a direction a person can choose, and what it leaves undone"]
           },
-          "reason": "short internal reason"
+          #{deep ? REIMPLEMENT_EXAMPLE.strip : '"reason": "short internal reason"'}
         }
         #{END_MARKER}
 
@@ -398,10 +442,13 @@ module Ghwatch
         the worker at most #{StateMachine::THEME_LIMIT - 1} times in a row; on the next one ghwatch asks a person instead.
         Then fill options with the directions (simplify and continue, narrow the requirement,
         split the rest into a separate issue, or discard an overly complex implementation
-        and start fresh), each with what it leaves undone. Only a maintainer may choose
-        #{Github::REIMPLEMENT_LABEL}. Never apply that label or close the PR yourself.
+        and start fresh), each with what it leaves undone. Never apply
+        #{Github::REIMPLEMENT_LABEL} or close the PR yourself.
 
-        Make a finding blocking only when it is
+        #{COMPLEXITY_REVIEW}
+        #{deep ? REIMPLEMENT_REVIEW : "Return deep_review promptly for those signs so the deep reviewer can investigate simpler solutions."}
+
+        Apart from the simplification decisions above, make a finding blocking only when it is
         (a) a defect or regression this PR introduces or makes worse, or
         (b) a completion condition of the issue that the PR does not meet.
         A problem the base branch already has is not blocking, including a pattern the PR

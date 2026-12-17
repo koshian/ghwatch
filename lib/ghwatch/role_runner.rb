@@ -93,6 +93,7 @@ module Ghwatch
             data = Result.parse(invocation.output)
             Result.validate_human_input(data)
             Result.validate_human_test(role, data)
+            Result.validate_reimplementation(role, data)
             return Outcome.new(
               success: true,
               role: role.to_s,
