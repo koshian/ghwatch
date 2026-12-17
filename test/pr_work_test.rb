@@ -112,6 +112,35 @@ class PrWorkTest < Minitest::Test
     refute task.metadata.key?("resume_state")
   end
 
+  def test_review_waits_for_all_findings_even_after_push_and_restart
+    task = Ghwatch::Task.for_issue(3, branch: "b", worktree: nil, state: Ghwatch::Task::SPLIT_WAIT)
+    task.pr_number = 5
+    task.metadata.merge!("resume_state" => "waiting_for_review", "review_dependencies" => [6, 7],
+      "observed" => {"head" => "previous"})
+    github = Github.new([pr(5)])
+    closed = [6]
+    github.define_singleton_method(:reference) { |n| {"number" => n, "state" => closed.include?(n) ? "closed" : "open"} }
+    runner = engine([task], github: github, worker: nil)
+    runner.reconcile_all
+    refute runner.due?
+    refute task.uses_worker_slot?
+    task = Ghwatch::Task.from_row(task.to_row)
+    runner = engine([task], github: github, worker: nil)
+    closed << 7
+    runner.reconcile_all
+    assert_equal "waiting_for_review", task.state
+    refute task.metadata.key?("review_dependencies")
+    assert runner.due?(lane: :review)
+  end
+
+  def test_ordinary_issue_waits_for_a_declared_dependency_on_reply
+    task, github, issue = answered_part
+    issue["body"] = "依存: #2"
+    github.define_singleton_method(:reference) { |n| {"number" => n, "state" => "open"} }
+    engine([task], github: github, worker: nil).reconcile_all
+    assert_equal Ghwatch::Task::SPLIT_WAIT, task.state
+  end
+
   def test_reply_checks_parent_work_and_does_not_wait_for_the_parts_own_children
     task, github, issue = answered_part
     issue["body"] = "Parent: #1\nDepends on: #1\n<!-- ghwatch:split-part:x -->"

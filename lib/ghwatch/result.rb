@@ -145,8 +145,9 @@ module Ghwatch
         old size:13 label. Use ready once it can start. Never split it during triage.
         An issue whose comments hold ghwatch's split plan
         was split already: it is deferred while the issues the plan lists are open, and
-        closed once they are all done. An issue that says it is a part of a split (Parent:,
-        親 Issue:) waits for open dependencies (Depends on:, 依存:) other than its own parent.
+        closed once they are all done. Any issue waits for open issues or PRs declared
+        in its body (Depends on:, 依存:). Reassess after closure or merge. An issue
+        that is part of a split (Parent:, 親 Issue:) treats its own parent specially.
         For a dependency on its own parent, use parentWork. The parent stays open to track
         its children. When taskState is done and prState is merged, the retained work is finished. Discard
         any earlier wait for that parent and assess the child on its own merits now. If the
@@ -350,7 +351,7 @@ module Ghwatch
           "human_check": "for waiting_for_human_test: screenshots or run",
           "screenshots": [{"path": "image file in the workspace", "caption": "what it shows, for the person"}],
           "test_build_runs": [123456789],
-          "new_issues": [{"title": "issue title", "body": "what happens, steps to reproduce, the code involved, and why it is outside this PR"}],
+          "new_issues": [{"title": "issue title", "body": "what happens, steps to reproduce, the code involved, and why it is outside this PR", "order": "independent|pr_first|issue_first"}],
           "issue": 123,
           "category": "the release note category label for what the PR changes, only when the context lists the categories",
           "no_merge": false,
@@ -430,6 +431,11 @@ module Ghwatch
         well, written for the issue's readers: what happens, steps to reproduce, the code
         involved, and why it is outside this PR. Include new_issues even for CI reruns,
         dependency waits, retries and deep_review. Report the blocker in dependency once.
+        Choose order for each finding. Default to independent. Use pr_first when the
+        new issue needs the current PR's work. Use issue_first when this PR needs the
+        fix first, e.g. to avoid implementing the same decision twice. Explain why
+        in the finding. Sharing a file alone is insufficient. Never request a cycle.
+        ghwatch records the dependency. Do not add dependency lines to the body yourself.
         ghwatch files the issues and links them when posting a review. Do not file them yourself. First search the open issues (gh issue list
         --search) and name an existing one in body instead of repeating it. When you narrow the
         scope, name each finding you leave out and what stays unverified; never drop one

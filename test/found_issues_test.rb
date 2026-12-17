@@ -20,7 +20,10 @@ class FoundIssuesTest < Minitest::Test
 
     def repo_name = "o/r"
 
-    def reference(number) = {"kind" => "issue", "state" => "open"}
+    def reference(number)
+      body = @created[number - 101]&.at(1)
+      {"kind" => "issue", "state" => "open", "dependencies" => Ghwatch::Github.split_dependencies({"body" => body})}
+    end
 
     def rerun_failed_checks(pr) = true
 
@@ -87,6 +90,49 @@ class FoundIssuesTest < Minitest::Test
     assert_equal "waiting_for_dependency", @task.state
     assert_includes @github.comments.last, "#102 Missing message"
     assert_includes @github.comments.last, "https://github.com/o/r/issues/101"
+  end
+
+  def test_findings_can_wait_in_either_direction_without_losing_other_findings
+    @config.human_language = "ja"
+    review([{"title" => "Cleanup", "body" => "Uses this PR", "order" => "pr_first"},
+      {"title" => "Root cause", "body" => "Fix first", "order" => "issue_first"},
+      {"title" => "Other", "body" => "Unrelated", "order" => "independent"}])
+    assert_equal [5], Ghwatch::Github.split_dependencies({"body" => @github.created.first[1]})
+    assert_includes @github.created.first[1], "依存: #5"
+    assert_equal [102], @task.metadata["review_dependencies"]
+    assert_equal Ghwatch::Task::SPLIT_WAIT, @task.state
+    assert_equal "waiting_for_review", @task.metadata["resume_state"]
+    assert_nil @task.retry_at
+    assert_includes @github.comments.last, "https://github.com/o/r/issues/102"
+    assert_includes @github.comments.last, "#103 Other"
+  end
+
+  def test_repeated_finding_cannot_reverse_an_existing_wait
+    finding = {"title" => "Later", "body" => "Steps"}
+    review([finding.merge("order" => "pr_first")])
+    assert_equal "ready_to_merge", @task.state
+    @task.state = "waiting_for_review"
+    review([finding.merge("order" => "issue_first")])
+    assert_equal "ready_to_merge", @task.state
+    assert_equal 1, @github.created.size
+    refute @task.metadata.key?("review_dependencies")
+  end
+
+  def test_failure_to_file_a_prerequisite_cannot_approve_the_pr
+    def @github.create_issue(*) = raise("offline")
+    review([{"title" => "First", "body" => "Steps", "order" => "issue_first"}])
+    assert_equal "waiting_for_review", @task.state
+    assert @task.retry_at
+    assert_empty @github.comments
+  end
+
+  def test_prerequisite_takes_priority_over_ci_and_is_filed_only_once
+    finding = {"title" => "Fix first", "body" => "Steps", "order" => "issue_first"}
+    ci_review("changes_requested", "new_issues" => [finding, finding], "body" => "Needs the fix")
+    assert_equal [101], @task.metadata["review_dependencies"]
+    assert_equal 1, @github.created.size
+    assert_equal Ghwatch::Task::SPLIT_WAIT, @task.state
+    refute @task.metadata.key?("rework_rounds")
   end
 
   def test_early_returns_file_findings_without_posting_a_review_or_approving

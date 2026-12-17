@@ -283,6 +283,9 @@ class MergeChecksTest < Minitest::Test
     @reviewer.instance_variable_get(:@state).x = OpenStruct.new(metadata: {"ci_dependency" => {"number" => 4}})
     wait_for_dependency
     assert_equal "waiting_for_review", @task.state
+    @reviewer.instance_variable_get(:@state).x = OpenStruct.new(metadata: {"review_dependencies" => [4, 6]})
+    wait_for_dependency
+    assert_equal "waiting_for_review", @task.state
   end
 
   def test_legacy_ci_escalation_is_classified_without_resetting_other_rounds

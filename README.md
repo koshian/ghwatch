@@ -436,7 +436,7 @@ agent
   -> ghwatch posts an Issue comment
   -> human replies on the Issue
   -> ghwatch detects a later non-ghwatch comment
-  -> ghwatch rechecks the split dependencies in the current issue body
+  -> ghwatch rechecks the dependencies in the current issue body
   -> the durable task resumes
 ```
 
@@ -444,6 +444,9 @@ If a dependency is still pending, ghwatch saves the answer and marks the task
 `ghwatch:waiting-for-split-dependencies`. It checks again each poll without using
 a worker slot. When the dependency is resolved or removed, work resumes with the
 saved reply. The retained work on a parent does not wait for its own checklist.
+Any issue can declare prerequisites in its body with `Depends on: #12, #34`
+or `依存: #12, #34`. The numbers can refer to issues or PRs. These lines also
+gate initial triage. Ordinary mentions in comments do not create dependencies.
 
 Real-person verification uses the separate `waiting_for_human_test` state.
 
@@ -600,7 +603,18 @@ ordinary use, are filed as separate issues and linked in the review (`file_found
 default on; an open issue with the same title is linked instead). Filing also runs
 when a review requests a CI rerun, waits for a dependency, retries or hands off to
 deep review, even if the review has no public comment. Triage treats such an issue
-as a report, not a maintainer's decision to do it. When rework added a mechanism,
+as a report. For each finding the reviewer chooses an `order` based on which
+change needs the other. Sharing a file alone does not imply a dependency.
+
+- `independent` is the default. Both changes can proceed.
+- `pr_first` adds a dependency on the current PR to the newly filed issue.
+  Triage reassesses it when the PR merges or closes. Existing issues with the
+  same title keep their original body.
+- `issue_first` pauses the PR in `waiting_for_split_dependencies` until all
+  prerequisite findings close. The next review starts fresh, including when
+  a finding was closed without a fix. No worker slot is held during the wait.
+
+When rework added a mechanism,
 reviewers first ask whether a simpler form would do. After two review rounds in a row on one
 theme, ghwatch asks a person to choose a direction instead of sending the PR back a third
 time. Human test requests are posted on the source Issue

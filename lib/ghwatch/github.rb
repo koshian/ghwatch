@@ -15,9 +15,9 @@ module Ghwatch
     # ghwatch reads them from there each time.
     SPLIT_PLAN_KIND = "split-plan"
     SPLIT_PART_KIND = "split-part"
-    # Lines in a part's body; either language is read.
+    # Explicit dependency lines also apply to issues outside a split.
     PARENT_LINE = /^(?:Parent|親 Issue):\s*\[?#(\d+)/
-    DEPENDS_LINE = /^(?:Depends on|依存):\s*(.+)$/
+    DEPENDS_LINE = /^(?:Depends on|依存):[ \t]*(.+)$/
 
     def initialize(project:, command:, log: Log.new)
       @project = project
@@ -84,12 +84,12 @@ module Ghwatch
       issue["body"].to_s[PARENT_LINE, 1]&.to_i
     end
 
-    # The issues a part waits for, as its body says now.
+    # Dependencies are editable in the issue body. Ignore self references.
     def self.split_dependencies(issue)
-      return [] unless split_part?(issue)
+      return [] unless issue.is_a?(Hash)
 
-      line = issue["body"].to_s[DEPENDS_LINE, 1].to_s
-      line.scan(/#(\d+)/).flatten.map(&:to_i)
+      lines = issue["body"].to_s.scan(DEPENDS_LINE).flatten
+      lines.join(" ").scan(/#(\d+)\b/).flatten.map(&:to_i).uniq - [issue["number"]]
     end
 
     # Older versions posted only the additions on each split. Recover the
@@ -182,7 +182,9 @@ module Ghwatch
       item = gh_api("repos/#{repo_name}/issues/#{number}")
       pull = item["pull_request"]
       state = (pull && pull["merged_at"]) ? "merged" : item["state"]
+      dependencies = Github.split_dependencies(item)
       {"number" => number, "kind" => pull ? "pull_request" : "issue", "title" => item["title"], "state" => state,
+       "dependencies" => dependencies.empty? ? nil : dependencies,
        "closedAs" => (!pull && item["state"] == "closed") ? item["state_reason"] : nil,
        "closedAt" => (state == "open") ? nil : ((pull && pull["merged_at"]) || item["closed_at"])}.compact
     end

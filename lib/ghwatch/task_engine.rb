@@ -222,9 +222,10 @@ module Ghwatch
       waiting = task.state == Task::SPLIT_WAIT
       answered = events["reply"] && task.state == "waiting_for_human_input" && task.metadata["resume_state"] != "finalizing"
       return unless waiting || answered
-      return unless issue && !task.metadata["external_pr"]
+      findings = Array(task.metadata["review_dependencies"])
+      return if findings.empty? && (!issue || task.metadata["external_pr"])
 
-      pending = SplitDependencies.new(state: @state, github: @github, log: @log).pending(issue)
+      pending = SplitDependencies.new(state: @state, github: @github, log: @log).pending(issue, parts: findings)
       if pending.empty?
         events["split_ready"] = {} if waiting
       else

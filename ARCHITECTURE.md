@@ -32,7 +32,7 @@ still missing. When code and document disagree, decide which is wrong and fix on
 | `checking_test_result` | A person answered the reviewer's test request | test judge |
 | `ready_to_merge` | Approved; waiting for checks and the merge | merge step |
 | `waiting_for_human_input` | Waiting for a person's reply | nothing |
-| `waiting_for_split_dependencies` | Reply saved, waiting for the issue's declared prerequisites | checked each poll |
+| `waiting_for_split_dependencies` | Waiting for declared prerequisites after a reply or for findings from review | checked each poll |
 | `waiting_for_human_test` | Waiting for a person's test result | nothing |
 | `finalizing` | Merged; finishing the issue | finalizer |
 | `done` | Finished | nothing |
@@ -40,7 +40,7 @@ still missing. When code and document disagree, decide which is wrong and fix on
 "Worker states" are `implementing`, `continuing` and `changes_requested`. A human wait is
 "from work" when the worker or reviewer asked (resume state is a worker or review state),
 and "from the finalizer" when the finalizer asked (resume state is `finalizing`).
-The work wait also covers a saved reply pending split dependencies. A push or
+The work wait also covers a saved reply or a review pending dependencies. A push or
 failed check cannot release that wait while a prerequisite is outstanding.
 
 ## Diagrams
@@ -80,6 +80,8 @@ stateDiagram-v2
 
     waiting_for_human_input --> waiting_for_review: reply (resume) / pushed
     waiting_for_human_input --> waiting_for_split_dependencies: reply with pending prerequisites
+    waiting_for_review --> waiting_for_split_dependencies: prerequisite findings
+    waiting_for_split_dependencies --> waiting_for_review: findings closed
     waiting_for_split_dependencies --> implementing: prerequisites resolved (resume interrupted state)
     waiting_for_human_test --> checking_test_result: reply (asked by reviewer)
     waiting_for_human_test --> waiting_for_review: PR changes pushed
@@ -241,6 +243,7 @@ the first one with a rule for the task's group is applied.
 
 | Result | Next state and effects | Notes |
 | --- | --- | --- |
+| `issue_first` | `waiting_for_split_dependencies`; resumes `waiting_for_review`; forget the last review; start waiting | Wait for prerequisite findings to close, then review the PR again |
 | `waiting_for_dependency` | `waiting_for_dependency`; retry after `retry_after` (when every model is out of quota, once the first comes back) | The PR is approved but CI needs a separate issue fixed |
 | `ci_regression` | `changes_requested` (after 3 rounds, or instead of review round 3 in a row on one theme: ask a person, resuming `changes_requested`); rework: failed checks; count a rework round; forget the last review; run now | The reviewer linked the failed checks to this change |
 | `draft_wait` | unchanged; retry after `retry_after` (when every model is out of quota, once the first comes back) | Leave this draft for its author to mark ready |
@@ -331,8 +334,8 @@ the first one with a rule for the task's group is applied.
 | Conflict with the base | — | unchanged; run now; only when newly observed | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | `changes_requested`; rework: conflict; forget the last review; run now; not for PRs ghwatch only reviews | — | — | — |
 | Required checks failed | — | unchanged; run now; only when newly observed | — | — | — | — | `waiting_for_review`; send failed checks to review; run now; once per PR head | `waiting_for_review`; clear the wait; send failed checks to review; run now; only when newly observed; once per PR head | — | — |
 | Someone pushed to the PR | — | unchanged; run now | unchanged; run now | — | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now; unless only the base was merged in | `waiting_for_review`; run now | `waiting_for_review`; clear the wait; run now; unless only the base was merged in | — | — |
-| A person replied but a split dependency is pending | — | — | — | — | — | — | — | `waiting_for_split_dependencies`; clear the question but keep the interrupted state; reset the rework and `continue` counts; give the answer to the next runs; wait for an event | — | — |
-| The split dependencies are resolved after a reply | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
+| A person replied but an issue dependency is pending | — | — | — | — | — | — | — | `waiting_for_split_dependencies`; clear the question but keep the interrupted state; reset the rework and `continue` counts; give the answer to the next runs; wait for an event | — | — |
+| Issue or review dependencies are resolved | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; run now | — | — |
 | A person replied after the question (PR or issue) | — | — | — | — | — | — | — | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | the interrupted state (`waiting_for_review` for a worker state on a PR ghwatch only reviews); clear the wait; reset the rework and `continue` counts; give the answer to the next runs; run now | — |
 | Reclassify an earlier escalation for failed checks | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; discard the unclassified CI escalation; run now | — | — |
 | Resume review after a draft blocked an earlier merge | — | — | — | — | — | — | — | `waiting_for_review`; clear the wait; forget the last review; restore the reviewed draft handoff; run now | — | — |

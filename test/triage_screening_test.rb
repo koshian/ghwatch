@@ -374,6 +374,20 @@ class TriageScreeningTest < Minitest::Test
     assert_equal [3], @state.started
   end
 
+  def test_a_review_finding_is_reassessed_when_its_pr_merges
+    @github.issues = {3 => issue(3, body: "Depends on: #5\n<!-- ghwatch:found-issue:x -->").merge("updatedAt" => "same")}
+    state = "open"
+    @github.define_singleton_method(:reference) { |n| {"number" => n, "kind" => "pull_request", "state" => state} }
+    roles = Roles.new { assessed([3], status: "ready") }
+    runner = triage(roles, Client.new(3 => ["ready", 0.5]))
+    runner.run
+    assert_equal "deferred", @state.assessment(3)[:status]
+    assert_empty @state.started
+    state = "merged"
+    runner.run
+    assert_equal [3], @state.started
+  end
+
   def test_completed_dependencies_break_an_old_cached_wait_only_once
     child = issue(3, body: "Parent: #1\nDepends on: #2\n<!-- ghwatch:split-part:z -->").merge("updatedAt" => "same")
     @github.issues = {3 => child}

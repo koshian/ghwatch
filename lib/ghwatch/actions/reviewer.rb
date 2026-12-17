@@ -71,8 +71,10 @@ module Ghwatch
         end
 
         if outcome.data["status"] == "deep_review" && role == "reviewer"
-          with_found_issues(task, outcome.data, outcome)
+          proceed = with_found_issues(task, outcome.data, outcome)
           @state.save_task(task)
+          return unless proceed
+
           return run(task, role: "deep_reviewer")
         end
 
@@ -410,7 +412,8 @@ module Ghwatch
 
       def apply_result(task, pull_request, outcome, workspace: nil)
         role = outcome.respond_to?(:role) ? (outcome.role || "reviewer") : "reviewer"
-        data = with_found_issues(task, outcome.data, outcome)
+        data = with_found_issues(task, outcome.data, outcome) or return
+
         data = data.merge("status" => "retry") if retry_unreachable_host?(task, data)
         return if handle_ci_result(task, pull_request, outcome, role, data)
 
@@ -538,15 +541,36 @@ module Ghwatch
         found = Array(data["new_issues"]).select { |issue| issue.is_a?(Hash) && !issue["title"].to_s.strip.empty? && !issue["body"].to_s.strip.empty? }
         return data if found.empty? || !@config.file_found_issues?
 
+        waits = []
+        missing = false
         lines = found.filter_map do |issue|
           title = issue["title"].strip
           number = found_issue_number(task, issue, title, outcome)
+          if issue["order"] == "issue_first"
+            missing = true unless number
+            waits << number if number && dependency_number(task, {"number" => number}, outcome)
+          end
           "- ##{number} #{title}" if number
         end.uniq
-        return data if lines.empty? || data["body"].to_s.strip.empty?
-
+        if missing
+          task.last_error = "could not file a prerequisite issue"
+          decide(task, "reviewer", "retry")
+          return
+        end
         heading = japanese? ? "別の Issue にしたもの:" : "Filed as separate issues:"
-        data.merge("body" => "#{data["body"].rstrip}\n\n#{heading}\n#{lines.join("\n")}")
+        if lines.any? && !data["body"].to_s.strip.empty?
+          data = data.merge("body" => "#{data["body"].rstrip}\n\n#{heading}\n#{lines.join("\n")}")
+        end
+        return data if waits.empty?
+
+        links = waits.uniq.map { |n| "[##{n}](https://github.com/#{@github.repo_name}/issues/#{n})" }.join(", ")
+        note = japanese? ? "#{links} の完了を待って、この PR を再レビューします。" : "Waiting for #{links} before reviewing this PR again."
+        post_review_body(task, [data["body"], note].compact.join("\n\n"), outcome, kind: "review-dependency")
+        task.metadata["review_dependencies"] = waits.uniq
+        task.metadata.delete("commented_review")
+        task.metadata.delete("reviewed_heads")
+        decide(task, "reviewer", "issue_first")
+        nil
       end
 
       # Both paths can report the same problem before GitHub search indexes it.
@@ -563,6 +587,9 @@ module Ghwatch
 
       def file_found_issue(task, issue, title, outcome)
         origin = japanese? ? "PR ##{task.pr_number} のレビューで見つかりました。" : "Found while reviewing PR ##{task.pr_number}."
+        if issue["order"] == "pr_first"
+          origin += "\n\n#{japanese? ? "依存" : "Depends on"}: ##{task.pr_number}"
+        end
         number = @github.create_issue(title, "#{issue["body"].rstrip}\n\n#{origin}", kind: Github::FOUND_ISSUE_KIND,
           model_signature: outcome.signature)
         @log.info("[#{task.id}] filed issue ##{number}: #{title}")

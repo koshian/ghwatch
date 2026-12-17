@@ -106,6 +106,7 @@ class GithubPrTest < Minitest::Test
   end
 
   def test_a_reference_tells_merged_prs_and_how_an_issue_was_closed
+    assert_equal [5, 6], reference("number" => 7, "state" => "open", "body" => "Depends on: #5, #7\n依存: #6\nSee #8")["dependencies"]
     assert_equal({"number" => 7, "kind" => "pull_request", "title" => "PR", "state" => "merged", "closedAt" => "2026-10-11T00:53:48Z"},
       reference("title" => "PR", "state" => "closed", "closed_at" => "2026-10-11T00:53:49Z",
         "pull_request" => {"merged_at" => "2026-10-11T00:53:48Z"}))

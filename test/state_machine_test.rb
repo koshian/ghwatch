@@ -101,6 +101,7 @@ class StateMachineTest < Minitest::Test
       "handoff_failed" => "waiting_for_human_input", "failed" => "same", "needs_split" => "splitting"
     },
     "reviewer" => {
+      "issue_first" => "waiting_for_split_dependencies",
       "waiting_for_dependency" => "waiting_for_dependency", "ci_regression" => "changes_requested",
       "draft_wait" => "same",
       "draft_ready" => "waiting_for_review",

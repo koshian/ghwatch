@@ -126,6 +126,7 @@ module Ghwatch
         "failed" => rule(nil, :retry_later)
       },
       "reviewer" => {
+        "issue_first" => rule(Task::SPLIT_WAIT, :reset_review, :start_wait, resume: "waiting_for_review"),
         "waiting_for_dependency" => rule("waiting_for_dependency", :retry_later),
         "ci_regression" => rule(:rework_or_escalate, :rework_failed_checks, :count_rework, :reset_review, :run_now),
         "draft_wait" => rule(nil, :retry_later),
@@ -190,6 +191,7 @@ module Ghwatch
     }.freeze
 
     RESULT_NOTES = {
+      ["reviewer", "issue_first"] => "Wait for prerequisite findings to close, then review the PR again",
       ["splitter", "split"] => "Before any work: the parts are filed as issues under this one, with the plan as a comment on it; triage starts each part",
       ["splitter", "keep_pr"] => "During the work: the rest is filed as parts, and the PR already does just what this issue keeps",
       ["splitter", "narrow"] => "During the work: the rest is filed as parts, and the worker narrows its work to what this issue keeps",
@@ -329,10 +331,10 @@ module Ghwatch
         merge: rule("waiting_for_review", :run_now),
         wait_work: rule("waiting_for_review", :clear_wait, :run_now, guard: :changes_pr)
       }],
-      ["split_blocked", "A person replied but a split dependency is pending", {
+      ["split_blocked", "A person replied but an issue dependency is pending", {
         wait_work: rule(Task::SPLIT_WAIT, :clear_question, :reset_rounds, :remember_answer, :no_retry)
       }],
-      ["split_ready", "The split dependencies are resolved after a reply", {
+      ["split_ready", "Issue or review dependencies are resolved", {
         wait_work: rule(:resume, :clear_wait, :run_now)
       }],
       ["reply", "A person replied after the question (PR or issue)", {
@@ -556,6 +558,7 @@ module Ghwatch
       end
 
       rule.effects.each { |effect| perform(effect, task, context.merge(resume: resume)) }
+      task.metadata.delete("review_dependencies") if previous == Task::SPLIT_WAIT && target && target != previous
       task.metadata.delete("ci_dependency") if previous == "waiting_for_dependency" && target && target != previous
       if target && target != task.state
         task.state = target

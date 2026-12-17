@@ -164,15 +164,21 @@ module Ghwatch
           return
         end
 
-        seen = [task.issue_number]
-        current = number
-        while current
-          return if seen.include?(current)
+        number unless dependency_cycle?(task, [number] + Array(issue["dependencies"]))
+      end
 
-          seen << current
-          current = @state.task_for_issue(current)&.metadata&.dig("ci_dependency", "number")
+      def dependency_cycle?(task, pending)
+        seen = []
+        while (number = pending.pop)
+          return true if number == task.issue_number || number == task.pr_number
+          next if seen.include?(number)
+
+          seen << number
+          metadata = @state.task_for_issue(number)&.metadata or next
+          pending.concat(Array(metadata["review_dependencies"]))
+          pending << metadata["ci_dependency"]["number"] if metadata["ci_dependency"]
         end
-        number
+        false
       end
     end
   end

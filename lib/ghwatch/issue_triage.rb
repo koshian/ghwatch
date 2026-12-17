@@ -100,6 +100,13 @@ module Ghwatch
       dependencies = Github.split_dependencies(issue)
       return "" if dependencies.empty?
 
+      # PRs never appear in the open issue list. Check their actual state
+      # before reusing a cached decision about a review finding.
+      unless Github.split_part?(issue)
+        states = @dependencies.references.for_numbers(dependencies).map { |item| [item["number"], item["state"]] }
+        return ":#{JSON.generate(states)}"
+      end
+
       ":#{JSON.generate([@dependencies.parent_work(issue), dependencies & @open_issue_numbers])}"
     end
 
@@ -194,7 +201,11 @@ module Ghwatch
         next true if @dependencies.parent_work(issue) || before_milestones?(previous[issue["number"]])
 
         dependencies = Github.split_dependencies(issue)
-        dependencies.any? && (dependencies - completed_numbers(references.for(issue))).empty?
+        next false if dependencies.empty?
+
+        items = references.for(issue)
+        merged = items.filter_map { |item| item["number"] if item["state"] == "merged" }
+        (dependencies - completed_numbers(items) - merged).empty?
       end
       return issues if fresh.empty?
 
