@@ -15,7 +15,7 @@ class AutoReimplementationTest < Minitest::Test
 
   class Github < Ghwatch::Github
     attr_reader :pr, :source
-    attr_accessor :after_label
+    attr_accessor :after_label, :offline
 
     def initialize
       super(project: nil, command: nil)
@@ -28,7 +28,13 @@ class AutoReimplementationTest < Minitest::Test
     def repo_name = "owner/repo"
     def default_branch = "main"
     def issue(number) = source.dup
-    def pull_request(number) = JSON.parse(JSON.generate(pr))
+
+    def pull_request(number)
+      raise "offline" if offline
+
+      JSON.parse(JSON.generate(pr))
+    end
+
     def post_issue_comment(number, body, **) = nil
 
     def post_pr_comment(number, body, kind:, **)
@@ -44,6 +50,7 @@ class AutoReimplementationTest < Minitest::Test
 
     def remove_issue_label(number, label) = pr["labels"].delete(label)
     def close_pull_request(number) = pr["state"] = "CLOSED"
+    def reopen_pull_request(number) = pr["state"] = "OPEN"
   end
 
   def setup
@@ -70,6 +77,9 @@ class AutoReimplementationTest < Minitest::Test
     @reviewer = Ghwatch::Actions::Reviewer.new(project: nil, config: @config, state: @state,
       worktrees: worktrees, github: @github, roles: @roles, log: Ghwatch::Log.new(StringIO.new),
       context_builder: Ghwatch::ContextBuilder.new(config: @config), human_channel: nil)
+    @engine = Ghwatch::TaskEngine.new(state: @state, github: @github, config: @config,
+      reviewer_action: @reviewer, worker_action: nil, finalizer_action: nil, human_channel: nil,
+      machine: @reviewer.send(:machine), log: Ghwatch::Log.new(StringIO.new))
   end
 
   def test_first_review_can_restart_once_and_uses_the_existing_observer
@@ -156,6 +166,105 @@ class AutoReimplementationTest < Minitest::Test
     def @github.close_pull_request(number) = raise("timeout")
     assert_raises(RuntimeError) { @reviewer.run(@task) }
     assert_empty @pr["labels"]
+    assert_nil @state.setting("auto_reimplemented:7")
+  end
+
+  def test_a_push_between_the_final_read_and_close_reopens_the_same_pr
+    def @github.close_pull_request(number)
+      pr["headRefOid"] = "new-push"
+      super
+    end
+    @reviewer.run(@task)
+    assert_equal "OPEN", @pr["state"]
+    assert_empty @pr["labels"]
+    @engine.reconcile_all
+    assert_back_in_review
+  end
+
+  def test_recover_an_open_pr_after_the_close_and_recheck_both_failed
+    def @github.close_pull_request(number)
+      self.offline = true
+      raise "timeout"
+    end
+    interrupt_and_reconcile
+    assert_back_in_review
+  end
+
+  def test_recover_a_close_that_raced_a_push_during_an_outage
+    def @github.close_pull_request(number)
+      pr["headRefOid"] = "new-push"
+      super
+      self.offline = true
+      raise "timeout"
+    end
+    interrupt_and_reconcile
+    assert_back_in_review
+  end
+
+  def test_recover_a_successful_close_after_an_outage
+    def @github.close_pull_request(number)
+      super
+      self.offline = true
+      raise "timeout"
+    end
+    interrupt_and_reconcile
+    task = @state.task(@task.id)
+    assert_equal "implementing", task.state
+    assert_equal 9, task.metadata["discarded_pr"]
+    refute task.metadata.key?("pending_reimplementation")
+    assert_equal "9", @state.setting("auto_reimplemented:7")
+  end
+
+  def test_an_interruption_during_labelling_does_not_leave_the_pr_blocked
+    @github.after_label = -> { @github.offline = true }
+    interrupt_and_reconcile
+    assert_back_in_review
+  end
+
+  def test_recovery_can_resume_after_reopening_timed_out
+    def @github.close_pull_request(number)
+      pr["headRefOid"] = "new-push"
+      super
+      self.offline = true
+    end
+
+    def @github.reopen_pull_request(number)
+      super
+      raise "timeout"
+    end
+    interrupt_and_reconcile
+    assert_equal "OPEN", @pr["state"]
+    assert @state.task(@task.id).metadata.key?("pending_reimplementation")
+    @engine.reconcile_all
+    assert_back_in_review
+  end
+
+  def test_reconciliation_does_not_strip_a_manual_label
+    @pr["labels"] << "ghwatch:reimplement"
+    @state.save_task(@task)
+    @engine.reconcile_all
+    assert_equal ["ghwatch:reimplement"], @pr["labels"]
+    assert_nil @state.setting("auto_reimplemented:7")
+  end
+
+  def interrupt_and_reconcile
+    assert_raises(RuntimeError) { @reviewer.run(@task) }
+    pending = @state.task(@task.id).metadata.fetch("pending_reimplementation")
+    assert_equal [9, "tested"], pending.values_at("number", "headRefOid")
+    assert_equal ["ghwatch:reimplement"], @pr["labels"]
+    @github.offline = false
+    @engine.reconcile_all
+  end
+
+  def assert_back_in_review
+    task = @state.task(@task.id)
+    assert_equal "OPEN", @pr["state"]
+    assert_empty @pr["labels"]
+    assert_equal "waiting_for_review", task.state
+    assert_equal 9, task.pr_number
+    refute task.metadata.key?("pending_reimplementation")
+    assert_nil @state.setting("auto_reimplemented:7")
+    assert task.retry_due?
   end
 
   def test_a_timeout_after_github_closed_the_pr_preserves_the_restart

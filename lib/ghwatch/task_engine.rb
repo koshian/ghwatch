@@ -194,6 +194,9 @@ module Ghwatch
 
     def reconcile_now(task)
       snapshot = TaskSnapshot.capture(task: task, github: @github)
+      if task.metadata["pending_reimplementation"]
+        snapshot = @reviewer_action.reconcile_reimplementation(task, snapshot)
+      end
       mark_review_only(task, snapshot.pull_request)
       events = @observer.events(task, snapshot)
       check_split_dependencies(task, snapshot.issue, events)

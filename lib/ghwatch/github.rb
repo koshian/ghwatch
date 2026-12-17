@@ -372,6 +372,10 @@ module Ghwatch
       gh("pr", "close", number.to_s, *(comment ? ["--comment", comment] : []))
     end
 
+    def reopen_pull_request(number)
+      gh("pr", "reopen", number.to_s)
+    end
+
     # Deletes a branch on GitHub; a branch already gone is fine.
     def delete_branch(branch)
       encoded = branch.split("/").map { |part| URI.encode_www_form_component(part) }.join("/")

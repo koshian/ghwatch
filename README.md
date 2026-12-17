@@ -187,9 +187,14 @@ targeting the repository's default branch. It must explain why starting over
 is preferable, give evidence and a concrete simpler design that meets the
 same requirements, and identify regression tests to preserve. Size and review
 count alone never trigger a restart. ghwatch posts the handoff on the PR,
-adds `ghwatch:reimplement`, rechecks the issue and PR, and closes the PR
-unmerged. The local state database records the automatic close attempt even
-if the issue is later reopened.
+records the PR number and reviewed commit locally, adds `ghwatch:reimplement`,
+rechecks the issue and PR, and closes the PR unmerged.
+
+ghwatch checks the result immediately and on the next poll, including after
+an interruption. If the PR is still open, ghwatch removes the automatic
+label and reviews it again. If a push raced the close, ghwatch reopens the PR
+for review. Only a confirmed close at the reviewed commit counts toward the
+one automatic restart per issue. That record survives reopening the issue.
 
 Maintainers can also start over manually. Leave the issue open, add
 `ghwatch:reimplement` to the PR, then close it without merging. Include the

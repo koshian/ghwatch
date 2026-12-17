@@ -131,6 +131,42 @@ module Ghwatch
         @state.save_task(task)
       end
 
+      # Also run before the observer handles a closed PR. A timeout or restart
+      # may have interrupted any GitHub write, including the recovery itself.
+      def reconcile_reimplementation(task, snapshot)
+        pending = task.metadata.fetch("pending_reimplementation")
+        pr = snapshot.pull_request
+        number = pending.fetch("number")
+        return snapshot unless pr && pr["number"] == number && task.worker_pull_request?(pr)
+        return snapshot if pr["mergedAt"] || !@github.own_branch?(pr)
+        return snapshot if [snapshot.issue, pr].any? { |item| Github.hands_off?(item, viewer: -> { @github.viewer_login }) }
+
+        labelled = Github.labelled?(pr, Github::REIMPLEMENT_LABEL)
+        if labelled && pending["closing"] && pr["state"] == "CLOSED" &&
+            snapshot.issue&.dig("state") == "OPEN" && !Github.no_merge?(pr)
+          if pr["headRefOid"] == pending.fetch("headRefOid")
+            @state.set_setting("auto_reimplemented:#{task.issue_number}", number)
+            return snapshot
+          end
+
+          # gh pr close has no expected-head check. Undo a close that raced
+          # a push before letting the observer discard the worker branch.
+          @log.warn("[#{task.id}] PR ##{number} changed during close, reopening for review")
+          @github.reopen_pull_request(number)
+        end
+        if labelled
+          @github.remove_issue_label(number, Github::REIMPLEMENT_LABEL)
+          snapshot = TaskSnapshot.capture(task: task, github: @github)
+          if Github.labelled?(snapshot.pull_request, Github::REIMPLEMENT_LABEL)
+            raise "PR ##{number} still has the reimplementation label"
+          end
+        end
+        task.metadata.delete("pending_reimplementation")
+        task.metadata.delete("commented_review")
+        task.last_review_signature = nil
+        snapshot
+      end
+
       private
 
       def can_reimplement?(task, snapshot, labelled: false)
@@ -174,23 +210,23 @@ module Ghwatch
 
       def close_for_reimplementation(task, reviewed, marker)
         number = task.pr_number
+        pending = reviewed.pull_request.slice("number", "headRefOid")
+        task.metadata["pending_reimplementation"] = pending
+        @state.save_task(task)
         @github.add_issue_label(number, Github::REIMPLEMENT_LABEL, color: "d4c5f9",
           description: "Start over from the default branch when this worker PR closes unmerged")
         latest = TaskSnapshot.capture(task: task, github: @github)
-        if unchanged_for_restart?(task, reviewed, latest, marker: marker)
-          # Reserve before closing. A timeout may still mean GitHub closed the
-          # PR. The observer handles the actual restart only after seeing it.
-          @state.set_setting("auto_reimplemented:#{task.issue_number}", number)
+        unless unchanged_for_restart?(task, reviewed, latest, marker: marker)
+          return reconcile_reimplementation(task, latest)
+        end
+
+        pending["closing"] = true
+        @state.save_task(task)
+        begin
           @github.close_pull_request(number)
-        elsif latest.pull_request&.dig("state") == "OPEN"
-          @github.remove_issue_label(number, Github::REIMPLEMENT_LABEL)
+        ensure
+          reconcile_reimplementation(task, TaskSnapshot.capture(task: task, github: @github))
         end
-      rescue
-        # A stranded label on an open PR would block merges indefinitely.
-        if @github.pull_request(number)&.dig("state") == "OPEN"
-          @github.remove_issue_label(number, Github::REIMPLEMENT_LABEL)
-        end
-        raise
       end
 
       # Run at the start of review so a transient CLI error retries the
