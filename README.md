@@ -303,10 +303,14 @@ get their previous slot when available. When all slots are busy, the agent
 runs with its usual environment. Other projects default to caching disabled.
 
 For Cargo use the exact value above. On checkout or task changes ghwatch
-runs `cargo clean --workspace --frozen` for dev and release in the slot.
-This keeps external dependencies and prevents old workspace binaries from
-passing tests in a checkout with older source timestamps. If this fails
-(for example on an older Cargo), the agent uses its usual environment.
+runs `cargo metadata --frozen --all-features --format-version 1` and cleans
+each local package by name with `cargo clean -p` for dev and release.
+This includes path dependencies outside the workspace, such as vendored
+`[patch.crates-io]` overrides. Otherwise Cargo can reuse a different checkout's
+code when the incoming source files have older timestamps. Registry and Git
+dependencies remain cached unless they share a local package's name.
+Slots from the workspace-only cleanup are refreshed on first reuse. If
+metadata or cleanup fails, the agent uses its usual environment.
 Use this with a root Cargo workspace, a current lockfile and standard host
 profiles. Custom profiles, cross targets and separate build directories
 are outside this cleanup. Scripts should read binaries from

@@ -63,22 +63,75 @@ class BuildCacheTest < Minitest::Test
     end
   end
 
-  def test_workspace_switch_rebuilds_older_sources
+  def test_legacy_owner_refreshes_only_local_packages_once
+    slot = @dir.join("cache/slot-1")
+    slot.join("target").mkpath
+    slot.join(".owner").write(["task", @dir, @dir.stat.ino].join("\n"))
+    calls = []
+    metadata = JSON.generate(packages: [
+      {name: "app", source: nil}, {name: "helper", source: nil},
+      {name: "external", source: "registry+https://example.org"},
+      {name: "upstream", source: "git+https://example.org/repo"}
+    ])
+    command = Object.new
+    command.define_singleton_method(:run) do |*args, **|
+      calls << args
+      Ghwatch::Command::Result.new(argv: args, stdout: metadata, stderr: "", timed_out: false, exit_code: 0)
+    end
+    cache = Ghwatch::BuildCache.new(slot.parent, log: @log, command: command)
+    2.times do
+      cache.with_slot(@settings, "task", @dir) { |env| assert_equal slot.join("target").to_s, env["CARGO_TARGET_DIR"] }
+    end
+    assert_equal %w[metadata clean clean], calls.map { |args| args[1] }
+    calls.drop(1).each do |args|
+      assert_equal %w[app helper], args.each_cons(2).filter_map { |flag, value| value if flag == "-p" }
+    end
+  end
+
+  def test_missing_metadata_falls_back_without_claiming_slot
+    slot = @dir.join("cache/slot-1")
+    slot.join("target").mkpath
+    slot.join(".owner").write("previous")
+    @cache.with_slot(@settings, "new", @dir) { |env| assert_empty env }
+    assert_equal "previous", slot.join(".owner").read
+  end
+
+  def test_workspace_switch_rebuilds_older_sources_including_nonmember_patches
     command = Ghwatch::Command.new
     skip unless command.executable?("cargo")
     %w[a b a].each do |name|
       cwd = @dir.join(name)
-      cwd.join("src").mkpath
-      cwd.join("Cargo.toml").write("[package]\nname='example'\nversion='0.1.0'\nedition='2021'\n")
-      source = cwd.join("src/main.rs")
-      source.write(%(fn main(){println!("#{name}");}))
-      File.utime(1, 1, source)
+      cwd.join("app/src").mkpath
+      cwd.join("vendor/helper/src").mkpath
+      cwd.join("Cargo.toml").write(<<~TOML)
+        [workspace]
+        members = ["app"]
+        resolver = "2"
+        [patch.crates-io]
+        ghwatch-helper = { path = "vendor/helper" }
+      TOML
+      cwd.join("app/Cargo.toml").write(<<~TOML)
+        [package]
+        name = "example"
+        version = "0.1.0"
+        edition = "2021"
+        [dependencies]
+        ghwatch-helper = "0.1"
+      TOML
+      cwd.join("vendor/helper/Cargo.toml").write("[package]\nname='ghwatch-helper'\nversion='0.1.0'\nedition='2021'\n")
+      main = cwd.join("app/src/main.rs")
+      helper = cwd.join("vendor/helper/src/lib.rs")
+      main.write(%(fn main(){println!("#{name} {}", ghwatch_helper::VALUE);}))
+      helper.write(%(pub const VALUE: &str = "#{name}";))
+      File.utime(1, 1, main, helper)
       assert command.run("cargo", "generate-lockfile", "--offline", chdir: cwd).success?
       @cache.with_slot(@settings, name, cwd) do |env|
         assert_equal @dir.join("cache/slot-1/target").to_s, env["CARGO_TARGET_DIR"], @output.string
-        result = command.run("cargo", "run", "--offline", chdir: cwd, env: env)
-        assert result.success?, result.text
-        assert_equal name, result.stdout.strip
+        %w[dev release].each do |profile|
+          result = command.run("cargo", "run", "--frozen", "--profile", profile, chdir: cwd, env: env)
+          assert result.success?, result.text
+          assert_equal "#{name} #{name}", result.stdout.strip, profile
+        end
       end
     end
   end

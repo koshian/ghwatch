@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "json"
+
 module Ghwatch
   class BuildCache
     def initialize(root, log:, command: Command.new)
@@ -12,6 +14,8 @@ module Ghwatch
       return yield({}) unless settings["enabled"]
 
       identity = [task_id, File.expand_path(cwd), File.stat(cwd).ino].join("\n")
+      # Refresh slots last used with workspace-only cleanup, even for the same task.
+      identity += "\ncargo-local-v1" if settings.fetch("env").key?("CARGO_TARGET_DIR")
       slots = (1..settings.fetch("slots", 2)).map { |i| @root.join("slot-#{i}") }
       # Affinity is a hint. Only the lock grants exclusive use.
       preferred = slots.find { |slot| owner(slot) == identity }
@@ -23,8 +27,8 @@ module Ghwatch
 
           env = settings.fetch("env").transform_values { |value| value.gsub("{cache}") { slot.to_s } }
           if env.key?("CARGO_TARGET_DIR") && owner(slot) != identity && slot.join("target").exist?
-            unless clean_workspace(slot, cwd)
-              @log.warn("[#{task_id}] cannot refresh Cargo workspace, using local build paths")
+            unless clean_local_packages(slot, cwd)
+              @log.warn("[#{task_id}] cannot refresh local Cargo packages, using local build paths")
               return yield({})
             end
           end
@@ -40,17 +44,30 @@ module Ghwatch
     private
 
     # Source mtimes can predate the last build in another checkout.
-    def clean_workspace(slot, cwd)
+    def clean_local_packages(slot, cwd)
       target = slot.join("target")
       return false if target.symlink? || slot.symlink?
 
+      # --workspace misses path dependencies such as [patch.crates-io] overrides.
+      metadata = @command.run("cargo", "metadata", "--format-version", "1", "--frozen", "--all-features", chdir: cwd)
+      unless metadata.success?
+        @log.warn(metadata.stderr)
+        return false
+      end
+      packages = JSON.parse(metadata.stdout).fetch("packages").filter_map do |package|
+        package.fetch("name") if package.fetch("source").nil?
+      end
+      # Without any -p arguments Cargo would clean the entire profile.
+      return false if packages.empty?
+
+      selectors = packages.uniq.flat_map { |name| ["-p", name] }
       %w[dev release].all? do |profile|
-        result = @command.run("cargo", "clean", "--workspace", "--frozen", "--profile", profile,
-          "--target-dir", target.to_s, chdir: cwd)
+        result = @command.run("cargo", "clean", "--frozen", "--profile", profile,
+          "--target-dir", target.to_s, *selectors, chdir: cwd)
         @log.warn(result.text) unless result.success?
         result.success?
       end
-    rescue ChildProcess::LaunchError, Errno::ENOENT => e
+    rescue ChildProcess::LaunchError, Errno::ENOENT, JSON::ParserError, KeyError, TypeError => e
       @log.warn(e.message)
       false
     end
