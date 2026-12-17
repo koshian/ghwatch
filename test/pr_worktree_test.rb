@@ -60,6 +60,37 @@ class PrWorktreeTest < Minitest::Test
     assert_equal "user work\n", @root.join("user.txt").read
   end
 
+  def test_reimplementation_starts_from_origin_and_protects_local_work
+    manager = Ghwatch::WorktreeManager.new(
+      project: Ghwatch::Project.new(root: @root, git_dir: @root.join(".git")),
+      config: OpenStruct.new(worktree_root: ".worktrees", branch_prefix: "agent/issue-"),
+      github: OpenStruct.new(default_branch: "master"), command: @command, log: Ghwatch::Log.new(StringIO.new)
+    )
+    git("push", "origin", "master", "agent/issue-160")
+    branch, path = manager.prepare(160)
+    task = Ghwatch::Task.for_issue(160, branch: branch, worktree: path)
+    pr = @pr.merge("number" => 164)
+    file = Pathname(path).join("file.txt")
+    file.write("local\n")
+    assert_raises(RuntimeError) { manager.reimplement(task, pr) }
+    assert_equal "local\n", file.read
+    git("restore", "file.txt", chdir: path)
+    assert_raises(RuntimeError) { manager.reimplement(task, pr.merge("headRefOid" => "stale")) }
+    assert_equal "agent/issue-160-after-164", manager.reimplement(task, pr)
+    assert_equal "base\n", file.read
+    assert_equal git("rev-parse", "origin/master"), git("rev-parse", "HEAD", chdir: path)
+    assert_empty git("ls-remote", "origin", "refs/heads/#{branch}")
+    assert_empty git("branch", "--list", branch)
+    assert_equal @head, git("ls-remote", "origin", "refs/pull/164/head").split.first
+
+    # A later attempt has its own branch. A push after close must survive.
+    task.branch = git("branch", "--show-current", chdir: path).strip
+    git("push", "origin", "#{@head}:refs/heads/#{task.branch}")
+    next_pr = {"number" => 165, "headRefOid" => git("rev-parse", "master").strip}
+    assert_equal "agent/issue-160-after-165", manager.reimplement(task, next_pr)
+    assert_equal @head, git("ls-remote", "origin", "refs/heads/#{task.branch}").split.first
+  end
+
   def test_refuses_unowned_branch
     git("branch", "ghwatch/pr-164")
     assert_raises(RuntimeError) { @manager.prepare_pull_request(@task, @pr, state: @state) }

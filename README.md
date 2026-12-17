@@ -174,6 +174,24 @@ safely, without asking for specification updates or polish, and once it passes, 
 so on the PR and waits. When a person closes it, the task ends instead of opening another PR,
 and a note on the Issue lets triage judge what is left.
 
+### Starting over when a PR has grown too complex
+
+For a PR opened by the worker for an issue, leave the issue open. Add
+`ghwatch:reimplement` to the PR, then close it without merging. Include the
+reason, useful test results and any design constraints in the closing comment.
+Create the label once in the repository if needed. Only maintainers should
+choose this path. Repeated review requests alone never trigger it.
+
+The label blocks automatic merging. On close, ghwatch links the old PR from
+the issue and gives the worker a fresh branch from the latest default branch
+in the existing worktree. The branch name ends in `-after-<old PR number>`.
+The worker reads the old review and preserves regression coverage. Review,
+CI and human waits start fresh. Local changes or a different local head stop
+the switch. Remote cleanup uses a lease so a newer push survives.
+
+Closing without this label keeps the existing branch. `ghwatch:no-merge`
+takes precedence and ends the task. External PRs do not trigger reimplementation.
+
 Open PRs that ghwatch works on carry a label from the same set: `implementing` (draft),
 `changes-requested` (the worker is reworking it), `waiting-for-review`, `waiting-for-test-build`, `waiting-for-dependency`,
 `ready-to-merge`,

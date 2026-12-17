@@ -55,8 +55,14 @@ module Ghwatch
     # it, and a person closes it when it has served its purpose.
     NO_MERGE_LABEL = "ghwatch:no-merge"
 
+    REIMPLEMENT_LABEL = "ghwatch:reimplement"
+
     def self.no_merge?(item)
-      item.is_a?(Hash) && Array(item["labels"]).any? { |label| (label.is_a?(Hash) ? label["name"] : label) == NO_MERGE_LABEL }
+      labelled?(item, NO_MERGE_LABEL)
+    end
+
+    def self.labelled?(item, name)
+      item.is_a?(Hash) && Array(item["labels"]).any? { |label| (label.is_a?(Hash) ? label["name"] : label) == name }
     end
 
     # viewer: the account ghwatch works as, asked only when the item has

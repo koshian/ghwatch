@@ -147,6 +147,7 @@ module Ghwatch
         return "pr_changed" if pull_request["isDraft"]
         return "pr_changed" if task.last_review_signature != snapshot.review_signature
         return keep_unmerged(task, pull_request) if Github.no_merge?(pull_request)
+        return "pending" if Github.labelled?(pull_request, Github::REIMPLEMENT_LABEL)
         return "manual" unless @config.auto_merge?
 
         if @config.reviewer_requires_green_checks? && !@github.checks_green?(pull_request) && @config.final_checks_workflow

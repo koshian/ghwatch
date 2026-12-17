@@ -50,6 +50,10 @@ module Ghwatch
         Read the repository's AGENTS.md and relevant project/specification files before changing
         code. The existing worktree is the task's durable workspace; do not create another
         worktree. Resume from current repository and GitHub state rather than starting over.
+        #{if (discarded = task.metadata["discarded_pr"])
+            "PR ##{discarded} was discarded for excessive complexity. Read its closing comments, review and test evidence. " \
+              "Keep the regression coverage, design the smallest solution independently and do not restore the discarded implementation."
+          end}
 
         You may edit files, run tests, commit, push, and create or update the task's pull request.
         Keep unrelated changes out of the diff. Do not merge your own pull request.

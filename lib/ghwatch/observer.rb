@@ -62,7 +62,11 @@ module Ghwatch
       if pull_request["mergedAt"]
         events["pr_merged"] = {}
       elsif pull_request["state"] == "CLOSED"
-        events["pr_closed"] = {no_merge: Github.no_merge?(pull_request), pr_number: pull_request["number"]}
+        if reimplement?(task, pull_request)
+          events["reimplement"] = {pull_request: pull_request}
+        else
+          events["pr_closed"] = {no_merge: Github.no_merge?(pull_request), pr_number: pull_request["number"]}
+        end
       end
       events["pr_found"] = {pr_number: pull_request["number"], draft: pull_request["isDraft"]} if task.pr_number.nil?
       return unless pull_request["state"] == "OPEN"
@@ -78,6 +82,13 @@ module Ghwatch
       if observed["head"] && head && observed["head"] != head
         events["pushed"] = {head: head, from: observed["head"], base: pull_request["baseRefName"]}
       end
+    end
+
+    def reimplement?(task, pr)
+      Github.labelled?(pr, Github::REIMPLEMENT_LABEL) && !Github.no_merge?(pr) &&
+        task.issue_number && !task.metadata["external_pr"] && !task.metadata["review_only"] &&
+        task.metadata["worker_pr"] == pr["number"] && task.pr_number == pr["number"] &&
+        task.branch == pr["headRefName"] && @github.own_branch?(pr)
     end
 
     def conflicting?(pull_request)

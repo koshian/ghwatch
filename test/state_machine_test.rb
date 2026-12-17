@@ -17,6 +17,8 @@ class StateMachineTest < Minitest::Test
 
     def delete_branch(branch) = @calls << [:delete, branch]
 
+    def own_branch?(pr) = true
+
     def post_issue_comment(number, body, kind:, model_signature: nil) = @calls << [:comment, number, kind]
   end
 
@@ -38,6 +40,8 @@ class StateMachineTest < Minitest::Test
     def cleanup(task) = @calls << :cleanup
 
     def cleanup_review(task) = @calls << :cleanup_review
+
+    def reimplement(task, pr) = "#{task.branch}-after-#{pr.fetch("number")}"
   end
 
   # A task with an issue in a representative state of each group.
@@ -62,6 +66,8 @@ class StateMachineTest < Minitest::Test
                        finalizing: "done"},
     "handed_off" => {splitting: "done", worker: "done", review: "done", checking: "done", dependency: "done", build: "done", merge: "done", wait_work: "done", wait_final: "done",
                      finalizing: "done"},
+    "reimplement" => {worker: "implementing", review: "implementing", checking: "implementing", dependency: "implementing", build: "implementing", merge: "implementing",
+                      wait_work: "implementing"},
     "pr_closed" => {worker: "implementing", review: "implementing", checking: "implementing", dependency: "implementing", build: "implementing", merge: "implementing",
                     wait_work: "implementing"},
     "pr_missing" => {review: "continuing", checking: "continuing", dependency: "continuing", build: "continuing", merge: "continuing", wait_work: "continuing",
@@ -148,6 +154,8 @@ class StateMachineTest < Minitest::Test
   end
 
   def context(event)
+    return {pull_request: {"number" => 9}} if event == "reimplement"
+
     {"pr_found" => {pr_number: 9, draft: false}, "checks_failed" => {head: "h", failed: ["macOS"], new: true},
      "conflict" => {new: true}, "pushed" => {head: "h2", from: "h", base: "main"}}.fetch(event, {})
   end
@@ -292,6 +300,31 @@ class StateMachineTest < Minitest::Test
     task.metadata["resume_state"] = "changes_requested"
     @machine.react(task, {"reply" => {question: {}, replies: []}})
     assert_equal "waiting_for_review", task.state, "the answer goes to the reviewer"
+  end
+
+  def test_reimplement_only_for_the_closed_worker_pr
+    task = task_in(:wait_work)
+    task.metadata.merge!("rework_rounds" => 3, "passed_test" => "old", "split_parts" => {"part" => 8})
+    task.last_review_signature = "old"
+    pr = {"number" => 9, "state" => "CLOSED", "headRefName" => task.branch, "labels" => [{"name" => "ghwatch:reimplement"}]}
+    snapshot = OpenStruct.new(issue: {"state" => "OPEN"}, pull_request: pr)
+    observer = Ghwatch::Observer.new(github: @github, config: OpenStruct.new)
+    refute observer.events(task, snapshot).key?("reimplement")
+    task.metadata["worker_pr"] = 9
+    pr["labels"] << "ghwatch:no-merge"
+    refute observer.events(task, snapshot).key?("reimplement")
+    pr["labels"].pop
+    assert_equal "reimplement", @machine.react(task, observer.events(task, snapshot))
+    assert_equal "implementing", task.state
+    assert_equal "ghwatch/issue-7-after-9", task.branch
+    assert_nil task.pr_number
+    assert_nil task.human_marker
+    assert_nil task.last_review_signature
+    assert_equal 9, task.metadata["discarded_pr"]
+    assert_equal({"part" => 8}, task.metadata["split_parts"])
+    assert_empty task.metadata.keys & %w[worker_pr rework_rounds passed_test resume_state]
+    assert_equal [[:comment, 7, "reimplement"]], @github.calls
+    assert task.retry_due?
   end
 
   def test_a_no_merge_pr_closed_by_a_person_ends_the_task_instead_of_opening_another

@@ -396,7 +396,9 @@ module Ghwatch
         round (see the rework rounds in the context) had the same theme. A theme goes back to
         the worker at most #{StateMachine::THEME_LIMIT - 1} times in a row; on the next one ghwatch asks a person instead.
         Then fill options with the directions (simplify and continue, narrow the requirement,
-        split the rest into a separate issue, close the PR), each with what it leaves undone.
+        split the rest into a separate issue, or discard an overly complex implementation
+        and start fresh), each with what it leaves undone. Only a maintainer may choose
+        #{Github::REIMPLEMENT_LABEL}. Never apply that label or close the PR yourself.
 
         Make a finding blocking only when it is
         (a) a defect or regression this PR introduces or makes worse, or

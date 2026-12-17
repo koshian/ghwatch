@@ -84,6 +84,7 @@ module Ghwatch
       cleanup_review: "remove the review workspace",
       cleanup: "remove worktrees",
       abandon_pr: "close the PR, delete the branch and worktrees",
+      reimplement: "start a new branch from the default branch, record the discarded PR on the issue and reset PR state",
       hand_off: "leave the PR and its branch to them",
       rework_conflict: "rework: conflict",
       review_checks: "send failed checks to review",
@@ -282,6 +283,9 @@ module Ghwatch
         wait_final: rule("done", :clear_wait, :hand_off, :cleanup),
         finalizing: rule("done", :clear_wait, :hand_off, :cleanup)
       }],
+      ["reimplement", "Worker PR closed unmerged with `ghwatch:reimplement`", %i[worker review checking dependency build merge wait_work].to_h do |group|
+        [group, rule("implementing", :cleanup_review, :reimplement, :clear_wait, :reset_review, :run_now)]
+      end],
       ["pr_closed", "PR closed unmerged", {
         worker: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
         review: rule(:reopen_unless_kept, :clear_wait, :reset_rounds, :forget_pr, :cleanup_review, :note_kept_pr, :run_now),
@@ -634,6 +638,7 @@ module Ghwatch
       when :hold_for_split then task.metadata["split_resume"] = task.state
       when :end_split then task.metadata.delete("split_resume")
       when :abandon_pr then abandon_pull_request(task)
+      when :reimplement then reimplement(task, context.fetch(:pull_request))
       # The PR is not reviewed or picked up again; its branch stays on GitHub.
       when :hand_off then task.metadata["handed_off"] = true
       when :rework_conflict
@@ -746,6 +751,13 @@ module Ghwatch
           message += "\n\nAs the reviewer sees it, the issue's own problem is #{solved ? "solved" : "not solved yet"}." unless solved.nil?
           message += "\n\nWays to simplify:\n#{simplify.map { |idea| "- #{idea}" }.join("\n")}" unless simplify.empty?
         end
+        if task.issue_number && task.pr_number && task.metadata["worker_pr"] == task.pr_number
+          message += if japanese
+            "\n\n複雑になりすぎた実装を破棄してやり直す場合は、PR に `ghwatch:reimplement` を付け、理由と引き継ぐ検証結果を添えてマージせずに閉じてください。Issue は開いたままにしてください。"
+          else
+            "\n\nTo start over from the default branch, label this PR `ghwatch:reimplement` and close it unmerged with the reason and useful test findings. Leave the issue open."
+          end
+        end
         message
       elsif japanese
         "ワーカーが #{CONTINUE_LIMIT} 回続けて「作業継続」を報告し、終わりが見えません。このまま続けるか、方針を示すかを判断してください。返信すると作業を再開します。"
@@ -753,6 +765,30 @@ module Ghwatch
         "The worker reported `continue` #{CONTINUE_LIMIT} times in a row without finishing. " \
           "Please decide whether it should go on or give it direction. A reply resumes the work."
       end
+    end
+
+    def reimplement(task, pr)
+      branch = @worktrees.reimplement(task, pr)
+      number = pr.fetch("number")
+      task.branch = branch
+      task.pr_number = nil
+      task.attempts = 0
+      task.clear_retry
+      task.metadata = task.metadata.select { |key, _| key.start_with?("split_") }
+      task.metadata["started_at"] = Time.now.to_i
+      task.metadata["discarded_pr"] = number
+      note_reimplementation(task, number)
+    end
+
+    def note_reimplementation(task, number)
+      note = if @config.respond_to?(:human_language) && @config.human_language.to_s.start_with?("ja")
+        "PR ##{number} は実装が複雑になりすぎたため破棄しました。旧 PR の検証結果と回帰条件を引き継ぎ、最新のデフォルトブランチからシンプルな設計で再実装します。"
+      else
+        "PR ##{number} grew too complex and was discarded. Start fresh from the default branch with a simpler design. Keep the test findings and regression cases from the old PR."
+      end
+      @github.post_issue_comment(task.issue_number, note, kind: "reimplement", model_signature: "ghwatch")
+    rescue => e
+      @log.warn("[#{task.id}] could not note the discarded PR: #{e.message}")
     end
 
     # The issue was closed without the work: nothing of it should remain.

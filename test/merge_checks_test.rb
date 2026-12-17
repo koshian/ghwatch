@@ -121,6 +121,14 @@ class MergeChecksTest < Minitest::Test
       github: @github, roles: nil, context_builder: nil, human_channel: @human, log: Ghwatch::Log.new(StringIO.new))
   end
 
+  def test_reimplementation_label_blocks_merge_before_close
+    @github.pr["labels"] = ["ghwatch:reimplement"]
+    @github.pr["statusCheckRollup"] = checks("SUCCESS")
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state
+    assert @task.retry_at
+  end
+
   def test_a_no_merge_pr_is_never_merged_and_says_so_once_per_head
     @github.pr["labels"] = [{"name" => "ghwatch:no-merge"}]
     @github.pr["statusCheckRollup"] = checks("SUCCESS")

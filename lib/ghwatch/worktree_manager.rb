@@ -59,6 +59,37 @@ module Ghwatch
       [branch, path.to_s]
     end
 
+    # Keep the build cache, but never carry local edits or unpublished commits
+    # into the replacement. A new branch also excludes the old PR from discovery.
+    def reimplement(task, pr)
+      path = task_worktree(task)
+      raise "unexpected issue workspace" unless path && path == path_for(task.issue_number)
+
+      old = task.branch
+      head = pr.fetch("headRefOid")
+      branch = "#{branch_for(task.issue_number)}-after-#{pr.fetch("number")}"
+      current = git("-C", path.to_s, "branch", "--show-current").strip
+      base = @github.default_branch
+      clean = git("-C", path.to_s, "status", "--porcelain").empty?
+      local_head = git("-C", path.to_s, "rev-parse", "HEAD").strip
+      # A crash after switching can leave the saved task on the old PR.
+      return branch if current == branch && clean && local_head == git("rev-parse", "origin/#{base}").strip
+
+      unless current == old && old != base && local_head == head && clean
+        raise "check #{path} before reimplementation: expected a clean #{old} at #{head}"
+      end
+
+      fetch_default_branch
+      git("-C", path.to_s, "switch", "--no-overwrite-ignore", "--no-track", "-c", branch, "origin/#{base}")
+      # Never delete a branch someone pushed to after the PR closed.
+      ref = "refs/heads/#{old}"
+      result = git_result("push", "--force-with-lease=#{ref}:#{head}", "origin", ":#{ref}")
+      @log.warn("[#{task.id}] could not remove #{old}: #{result.text.strip}") unless result.success?
+      result = git_result("update-ref", "-d", ref, head)
+      @log.warn("[#{task.id}] could not remove local #{old}: #{result.text.strip}") unless result.success?
+      branch
+    end
+
     def cleanup(task)
       cleanup_review(task)
       return unless task.worktree
