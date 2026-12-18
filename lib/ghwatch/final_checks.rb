@@ -38,6 +38,9 @@ module Ghwatch
       )
       if result["status"] == "completed"
         result["jobs"] = @github.workflow_jobs(result["run_id"])
+        if result["conclusion"] == "success" && task.last_error.to_s.start_with?("gh run rerun #{result["run_id"]} --failed failed:")
+          task.last_error = nil
+        end
         if previous && previous.except("exception", "rerun_at") == result
           result.merge!(previous.slice("rerun_at"))
         end

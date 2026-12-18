@@ -72,9 +72,15 @@ module Ghwatch
     HUMAN_TEST = <<~TEXT
       Check CI and logs yourself. Never ask a person to run CI, inspect logs or perform
       an automated check. Missing evidence alone does not require a human. For
-      waiting_for_human_test include three required nonempty strings in the result:
-      human_task (specific manual observation), automation_limit (why CI and automation
-      cannot establish it), and verified (checks already performed and their results).
+      waiting_for_human_test include human_task, automation_limit and verified as
+      nonempty strings at the top level of the result, even when test_preparation
+      also lists the checks in an array.
+    TEXT
+
+    HUMAN_TEST_EXAMPLE = <<~TEXT
+      "human_task": "for waiting_for_human_test: specific manual observation",
+      "automation_limit": "why CI and automation cannot establish it, or why human input is needed",
+      "verified": "for waiting_for_human_test: checks already performed and their results",
     TEXT
 
     def contract_for(role)
@@ -391,6 +397,7 @@ module Ghwatch
           "status": "merge|rerun_checks|waiting_for_dependency|changes_requested|split|waiting_for_human_input|waiting_for_human_test|comment#{deep_option}|retry",
           "ci_cause": "regression|code_review for changes_requested",
           "body": "human-facing review in the form the role instructions describe",
+          #{HUMAN_TEST_EXAMPLE.strip}
           "reporter_message": "for waiting_for_human_test with a related issue: the request to the reporter",
           "human_check": "for waiting_for_human_test: screenshots or run",
           "screenshots": [{"path": "image file in the workspace", "caption": "what it shows, for the person"}],
@@ -662,6 +669,7 @@ module Ghwatch
           "status": "done|not_resolved|waiting_for_human_input|waiting_for_human_test|retry",
           "close_issue": true,
           "comment": "completion note, question, or test request",
+          #{HUMAN_TEST_EXAMPLE.strip}
           "actual_size": 5,
           "actual_basis": "one line: what the work turned out to take, and why it differs from the estimate",
           "reason": "short reason"

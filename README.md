@@ -917,6 +917,9 @@ must finish before merge. A failure returns to review with job results and log l
 The same policy applies to ordinary and final checks. The reviewer requests changes
 for a regression, requests a rerun for a transient failure, or investigates again if
 the cause is unclear. A failed check cannot be waived by a review comment.
+Before acting on a rerun request, ghwatch checks the final workflow again.
+If another attempt started during review, ghwatch follows that attempt and
+sends any new failure back for review.
 
 For an existing defect or unrelated dependency advisory blocking an otherwise approved PR,
 the reviewer identifies an open issue or supplies one to file when `file_found_issues`

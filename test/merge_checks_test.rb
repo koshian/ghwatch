@@ -485,6 +485,58 @@ class MergeChecksTest < Minitest::Test
     assert_equal "ready_to_merge", @task.state
   end
 
+  def test_rerun_requested_after_another_attempt_started_waits_for_its_result
+    run = failed_workflow
+    run.merge!("run_attempt" => 2, "status" => "in_progress", "conclusion" => nil)
+    outcome = OpenStruct.new(data: {"status" => "rerun_checks"})
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_empty @github.reruns
+    assert_equal 2, @task.metadata.dig("final_checks", "attempt")
+    assert_equal "ready_to_merge", @task.state
+    @reviewer.attempt_merge(@task)
+    assert_equal "ready_to_merge", @task.state
+    run["status"] = "completed"
+    run["conclusion"] = "failure"
+    @reviewer.attempt_merge(@task)
+    assert_equal "waiting_for_review", @task.state
+  end
+
+  def test_success_during_review_supersedes_the_rerun_and_clears_its_error
+    run = failed_workflow
+    @task.last_error = "gh run rerun 42 --failed failed: run 42 cannot be rerun"
+    run["run_attempt"] = 2
+    run["conclusion"] = "success"
+    outcome = OpenStruct.new(data: {"status" => "rerun_final_checks"})
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_empty @github.reruns
+    assert_equal "success", @task.metadata.dig("final_checks", "conclusion")
+    assert_nil @task.last_error
+    assert_equal "ready_to_merge", @task.state
+    @task.last_error = "gh run rerun 41 --failed failed: unrelated"
+    @reviewer.send(:refresh_final, @task, @github.pr)
+    assert_equal "gh run rerun 41 --failed failed: unrelated", @task.last_error
+  end
+
+  def test_a_different_failed_attempt_needs_its_own_classification
+    run = failed_workflow
+    run["run_attempt"] = 2
+    outcome = OpenStruct.new(data: {"status" => "rerun_checks"})
+    @reviewer.send(:apply_result, @task, @github.pr, outcome)
+    assert_empty @github.reruns
+    assert_equal "waiting_for_review", @task.state
+    assert_equal 2, @task.metadata.dig("final_checks", "attempt")
+    assert @task.retry_at
+  end
+
+  def test_a_new_run_on_the_same_head_cannot_inherit_a_rerun_request
+    run = failed_workflow
+    @github.runs["h1"] << run.merge("id" => 43)
+    @reviewer.send(:apply_result, @task, @github.pr, OpenStruct.new(data: {"status" => "rerun_checks"}))
+    assert_empty @github.reruns
+    assert_equal "waiting_for_review", @task.state
+    assert_equal 43, @task.metadata.dig("final_checks", "run_id")
+  end
+
   def test_old_finalizer_wait_is_reassessed_without_reposting
     config = @reviewer.instance_variable_get(:@config)
     config.final_checks_workflow = "ci.yml"
@@ -512,6 +564,14 @@ class MergeChecksTest < Minitest::Test
       %w[human_task automation_limit verified].each do |field|
         assert_raises(Ghwatch::Result::ProtocolError) { Ghwatch::Result.validate_human_test(role, data.merge(field => " ")) }
       end
+    end
+  end
+
+  def test_manual_test_examples_satisfy_the_result_validator
+    %w[reviewer deep_reviewer finalizer].each do |role|
+      example = Ghwatch::Result.parse(Ghwatch::Result.contract_for(role))
+      example["status"] = "waiting_for_human_test"
+      Ghwatch::Result.validate_human_test(role, example)
     end
   end
 

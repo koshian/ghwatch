@@ -107,6 +107,10 @@ module Ghwatch
 
         task.metadata.delete("ci_feedback")
         task.metadata.delete("commented_review")
+        # The PR snapshot taken after review does not include the final workflow.
+        reviewed = task.metadata["final_checks"]
+        refresh_final(task, pr)
+        current = task.metadata["final_checks"]
         failures = ci_failures(task, pr)
         failed = !failures.empty?
         case status
@@ -120,9 +124,13 @@ module Ghwatch
         when "merge"
           return false unless failed
         when "rerun_checks", "rerun_final_checks"
-          if failed
+          # A newer failure needs its own review. If another attempt is already
+          # running or succeeded, let the normal merge checks follow it.
+          same_failure = failed && reviewed == current
+          already_rerun = !failed && current && FinalChecks.failed?(reviewed)
+          if same_failure || already_rerun
             mark_no_merge(task, data)
-            rerun_ci(task, pr)
+            rerun_ci(task, pr) if same_failure
             task.last_review_signature = @github.review_signature(pr)
             decide(task, role, "rerunning")
             return true
