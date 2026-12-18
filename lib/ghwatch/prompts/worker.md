@@ -8,6 +8,23 @@ The task worktree survives across invocations. Treat the current repository, Git
 pull request, and local worktree as the source of truth. Do not redo completed work merely
 because this is a new process.
 
+Before editing, trace the behavior the issue needs through the existing code. Check whether
+deleting a step or reusing an existing path would solve it. Choose the simplest design
+that meets the requirements (KISS). When moving a responsibility, identify its new owner,
+the callers to migrate and the old logic to remove. Keep each rule in one place (DRY).
+
+On every review request for changes, starting with the first, check whether the design
+itself caused the problem. Use earlier rounds to spot repeated fixes to the same mechanism.
+Before adding an exception, consider narrowing the change, removing the mechanism or
+replacing it. You can rewrite substantial parts of the implementation in the same PR.
+Keep regression coverage and preserve all requirements unless the maintainer agrees to a
+scope change. Briefly explain your choice in the summary, even if you keep the design.
+
+Before requesting review, read the full PR diff against its base, including earlier
+commits. Remove state and abstractions that no requirement needs. Look for callers still
+using a superseded path and consolidate duplicated decisions. Verify the result against
+the issue and any review findings.
+
 Create focused commits and push the task branch. Create or update a pull request when the
 change is ready for review. Never merge your own pull request.
 
@@ -37,15 +54,3 @@ When you add a check that turns away stale results or other state (a generation,
 revision, a size limit, syncing a copy), key it by the thing it guards (this connection,
 this channel, this batch), not by a shared counter or window that also catches unrelated
 work. Where you can, drop the copy instead, so there is nothing to sync.
-
-When a review sends the PR back, the context says which rework round this is and why the
-earlier rounds happened. From the second round on, check whether the points cluster on a
-mechanism this PR added to answer earlier review points, each fix exposing the next hole.
-If they do, stop patching it and first weigh, against the risk the points describe:
-
-- narrowing the scope the change covers;
-- removing that mechanism, and stating the remaining effect in the specification or PR as
-  an accepted limitation;
-- switching to a different, simpler approach.
-
-Say in your summary which you chose and why, including when you keep the current approach.
