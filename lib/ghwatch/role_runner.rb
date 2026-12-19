@@ -53,10 +53,14 @@ module Ghwatch
 
     def run_models(role, context:, cwd:, task: nil, env: {}, cache: "disabled")
       role_config = @config.role(role)
-      prompt = @prompt_store.compose(role, context: context)
+      version = nil
+      prompt = @prompt_store.compose(role, context: context) { |digest| version = digest }
       if env.key?("CARGO_TARGET_DIR")
         prompt = "#{prompt}\nCargo uses the shared $CARGO_TARGET_DIR. Use it for build outputs such as debug binaries. Keep temporary test files local. Do not clean the shared cache."
       end
+      metrics = {task_id: task&.id, issue_number: task&.issue_number, pr_number: task&.pr_number,
+                 task_state: task&.state, role: role.to_s, cache: cache, prompt_version: version,
+                 prompt_bytes: prompt.bytesize, prompt_sha256: Digest::SHA256.hexdigest(prompt)}
       last_outcome = nil
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       elapsed = -> { (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round }
@@ -81,46 +85,12 @@ module Ghwatch
         progress = if @verbose
           AgentProgress.new(label: "[#{role}]#{" [#{task.id}]" if task} #{target.runner}:#{target.model}")
         end
-        attempt_start = @clock.call
-        invocation = runner.run(
-          model: target.model,
-          prompt: prompt,
-          cwd: cwd,
-          extra_args: target.args,
-          progress: progress, env: env
-        )
-        record_run(task, role, invocation, cache, attempt_start)
-
-        if invocation.success?
-          begin
-            data = Result.parse(invocation.output)
-            Result.validate_human_input(data)
-            Result.validate_human_test(role, data)
-            Result.validate_reimplementation(role, data)
-            return Outcome.new(
-              success: true,
-              role: role.to_s,
-              runner: target.runner,
-              model: target.model,
-              data: data,
-              error_kind: nil,
-              error: nil,
-              raw_output: invocation.output,
-              seconds: elapsed.call
-            )
-          rescue Result::ProtocolError => e
-            last_outcome = failure(role, target, "protocol", e.message, invocation.output)
-          end
-        else
-          last_outcome = failure(
-            role,
-            target,
-            invocation.error_kind,
-            invocation.diagnostics.strip,
-            invocation.output
-          )
-          resets << out_of_quota(target, invocation.diagnostics) if invocation.error_kind == "quota"
+        last_outcome = attempt(role, target, metrics, cwd) do
+          runner.run(model: target.model, prompt: prompt, cwd: cwd, extra_args: target.args, progress: progress, env: env)
         end
+        return last_outcome.with(seconds: elapsed.call) if last_outcome.success?
+
+        resets << out_of_quota(target, last_outcome.error) if last_outcome.error_kind == "quota"
 
         next_target_exists = index < role_config.models.length - 1
         can_fallback = target.fallback_on.include?(last_outcome.error_kind)
@@ -147,15 +117,47 @@ module Ghwatch
 
     private
 
-    def record_run(task, role, invocation, cache, started_at)
-      return unless @state
+    def attempt(role, target, metrics, cwd)
+      row = metrics.merge(runner: target.runner, model: target.model, head_before: head(cwd), started_at: @clock.call)
+      invocation = yield
+      outcome = parse_outcome(role, target, invocation)
+    ensure
+      record_run(row, cwd, invocation, outcome) if row && @state
+    end
 
-      result = invocation.command_result
-      @state.record_agent_run(task_id: task&.id, role: role.to_s, runner: invocation.runner, model: invocation.model,
-        started_at: started_at, seconds: @clock.call - started_at, cache: cache,
-        write_bytes: result.write_bytes, cancelled_write_bytes: result.cancelled_write_bytes)
+    def parse_outcome(role, target, invocation)
+      unless invocation.success?
+        return failure(role, target, invocation.error_kind, invocation.diagnostics.strip, invocation.output)
+      end
+
+      data = Result.parse(invocation.output)
+      Result.validate_human_input(data)
+      Result.validate_human_test(role, data)
+      Result.validate_reimplementation(role, data)
+      Outcome.new(success: true, role: role.to_s, runner: target.runner, model: target.model,
+        data: data, error_kind: nil, error: nil, raw_output: invocation.output)
+    rescue Result::ProtocolError => e
+      failure(role, target, "protocol", e.message, invocation.output)
+    end
+
+    def head(cwd)
+      return unless @state && File.exist?(File.join(cwd, ".git"))
+
+      RepositoryState.head(command: @command, cwd: cwd)
     rescue => e
-      @log.warn("could not record agent writes: #{e.message}")
+      @log.warn("could not measure HEAD: #{e.message}")
+      nil
+    end
+
+    def record_run(row, cwd, invocation, outcome)
+      result = invocation&.command_result
+      @state.record_agent_run(**row, seconds: @clock.call - row[:started_at],
+        head_after: head(cwd), result_status: outcome&.data&.fetch("status", nil),
+        error_kind: outcome ? outcome.error_kind : "exception", exit_code: result&.exit_code,
+        write_bytes: result&.write_bytes, cancelled_write_bytes: result&.cancelled_write_bytes,
+        cpu_ms: result&.cpu_ms, peak_rss_kib: result&.peak_rss_kib, **(invocation&.usage || {}))
+    rescue => e
+      @log.warn("could not record agent run: #{e.message}")
     end
 
     # The longest a model is left before it is tried again, whatever its CLI

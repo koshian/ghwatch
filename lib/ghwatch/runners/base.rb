@@ -3,7 +3,7 @@
 module Ghwatch
   module Runners
     class Base
-      Invocation = Data.define(:runner, :model, :command_result, :error_kind) do
+      Invocation = Data.define(:runner, :model, :command_result, :error_kind, :usage) do
         def success?
           command_result.success? && error_kind.nil?
         end
@@ -41,13 +41,15 @@ module Ghwatch
         ensure
           @reaper.reap(mark)
         end
+        result, usage = decode(result)
         error_kind = classify(result)
 
         Invocation.new(
           runner: runner_name,
           model: model,
           command_result: result,
-          error_kind: error_kind
+          error_kind: error_kind,
+          usage: usage
         )
       end
 
@@ -56,6 +58,12 @@ module Ghwatch
       end
 
       private
+
+      def decode(result) = [result, {}]
+
+      def count(value)
+        value if value.is_a?(Integer) && value.between?(0, 2**63 - 1)
+      end
 
       QUOTA_PATTERNS = ["usage limit", "weekly limit", "session limit", "5-hour limit", "quota", "no weighted tokens left", "no tokens left"].freeze
 

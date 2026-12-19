@@ -91,6 +91,22 @@ module Ghwatch
       raise Thor::Error, e.message
     end
 
+    desc "runs [TASK_ID]", "Print model attempts as JSON Lines, optionally for one task"
+    option :diff, type: :boolean, default: false, desc: "Compute committed diff statistics from the recorded Git objects"
+    def runs(task_id = nil)
+      project = Project.discover
+      command = Command.new
+      StateStore.new(project.state_path).agent_runs(task_id: task_id).each do |row|
+        if options[:diff]
+          row[:diff] = RepositoryState.diff_stats(command: command, cwd: project.root,
+            before: row[:head_before], after: row[:head_after])
+        end
+        puts JSON.generate(row)
+      end
+    rescue Project::NotARepository => e
+      raise Thor::Error, e.message
+    end
+
     desc "doctor", "Check GitHub authentication, configuration, and configured agent CLIs"
     def doctor
       project = Project.discover

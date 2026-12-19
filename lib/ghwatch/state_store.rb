@@ -164,6 +164,13 @@ module Ghwatch
       @db[:agent_runs].insert(attributes)
     end
 
+    def agent_runs(task_id: nil)
+      rows = @db[:agent_runs].order(:id)
+      rows = rows.where(task_id: task_id) if task_id
+      # Release the SQLite read lock before the caller starts any Git diffs.
+      rows.all
+    end
+
     def recent_agent_writes
       since = Time.now.to_i - 86_400
       totals = @db[:agent_runs].where { started_at + seconds >= since }.select {
@@ -246,6 +253,18 @@ module Ghwatch
         String :cache
         Integer :write_bytes
         Integer :cancelled_write_bytes
+      end
+
+      # Nullable so attempts recorded by older versions remain distinguishable.
+      columns = @db[:agent_runs].columns
+      strings = %i[prompt_version prompt_sha256 head_before head_after result_status error_kind task_state] - columns
+      integers = %i[prompt_bytes input_tokens cached_input_tokens cache_creation_tokens output_tokens
+        exit_code cpu_ms peak_rss_kib issue_number pr_number] - columns
+      unless strings.empty? && integers.empty?
+        @db.alter_table(:agent_runs) do
+          strings.each { |name| add_column name, String }
+          integers.each { |name| add_column name, Integer }
+        end
       end
 
       @db.create_table?(:settings) do

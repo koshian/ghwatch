@@ -84,8 +84,8 @@ class RunnerResultTest < Minitest::Test
         .run(model: "gpt-6-luna", prompt: "p", cwd: ".", extra_args: ["--extra"])
       seen
     end
-    assert_equal %w[codex exec --model gpt-6-luna --dangerously-bypass-approvals-and-sandbox --color never --extra -], argv.call({})
-    assert_equal %w[codex exec --model gpt-6-luna --sandbox workspace-write --color never --extra -],
+    assert_equal %w[codex exec --model gpt-6-luna --dangerously-bypass-approvals-and-sandbox --color never --json --extra -], argv.call({})
+    assert_equal %w[codex exec --model gpt-6-luna --sandbox workspace-write --color never --json --extra -],
       argv.call("sandbox" => "workspace-write")
   end
 end

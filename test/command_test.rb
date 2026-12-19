@@ -14,6 +14,8 @@ class CommandTest < Minitest::Test
       assert_equal "done\n", result.stdout
       assert_kind_of Integer, result.write_bytes
       assert_kind_of Integer, result.cancelled_write_bytes
+      assert_operator result.cpu_ms, :>=, 0
+      assert_operator result.peak_rss_kib, :>, 0
       # A tmpfs does not charge storage writes.
       assert_operator result.write_bytes, :>=, 8192 if result.write_bytes.positive?
     end

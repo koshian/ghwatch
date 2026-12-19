@@ -366,6 +366,51 @@ SELECT date(started_at + seconds, 'unixepoch', 'localtime') AS day, cache,
 FROM agent_runs GROUP BY day, cache ORDER BY day DESC, cache;
 ```
 
+### Comparing model attempts
+
+`ghwatch runs` prints one JSON object per attempt, oldest first. Pass a task
+ID to select one task. Add `--diff` to compute file, binary file, addition and
+deletion counts from the two recorded commits at report time.
+
+```sh
+ghwatch runs issue-7 --diff
+ghwatch runs > /tmp/ghwatch-runs.jsonl
+```
+
+- `prompt_version` fingerprints the role instructions (including overrides),
+  result contract and language rules. `prompt_sha256` and `prompt_bytes` cover
+  the exact stdin including task context and cache instructions. The metrics
+  store neither prompt nor response text.
+- `task_state`, `issue_number` and `pr_number` describe the task at launch.
+  `result_status` is the model's response after protocol validation, before
+  the action checks the handoff. `error_kind` and `exit_code` distinguish
+  protocol errors, quota failures, timeouts and other failed attempts.
+- The Codex and Claude runners request JSONL and JSON respectively, so
+  `-v` can show structured events. Their usage covers the invocation. `input_tokens`
+  includes cache reads (`cached_input_tokens`) and Claude cache creation
+  (`cache_creation_tokens`). `output_tokens` is the reported output count.
+  Missing counts, including OpenCode and plain text outputs, are null.
+  Compare within a runner and model, and check the measured sample count.
+- Linux `cpu_ms` includes waited-for children. `peak_rss_kib` samples VmHWM
+  of the CLI process alone and can miss the last 100 ms. A launcher may show
+  much less memory than its child processes use.
+- `head_before` and `head_after` are local HEADs. The diff includes any base
+  updates during that attempt and excludes uncommitted files. Missing commits
+  give a null diff. For an entire PR compare its base and final head directly,
+  since summing attempts can count rework twice.
+
+Older rows retain their original measurements. For example, to check worker
+outcomes and token coverage for each prompt version in SQLite, use
+
+```sql
+SELECT runner, model, substr(prompt_version, 1, 12) AS version, result_status, error_kind,
+       count(*) AS attempts, count(input_tokens) AS measured,
+       round(avg(input_tokens - cached_input_tokens)) AS avg_input_excluding_reads,
+       round(avg(output_tokens)) AS avg_output, sum(seconds) AS seconds
+FROM agent_runs WHERE role = 'worker' AND prompt_version IS NOT NULL
+GROUP BY runner, model, prompt_version, result_status, error_kind;
+```
+
 ## Roles and models
 
 Everything is configured per project in `.ghwatch/config.toml`.

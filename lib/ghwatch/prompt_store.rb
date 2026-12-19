@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "digest/sha2"
 
 module Ghwatch
   class PromptStore
@@ -35,7 +36,11 @@ module Ghwatch
         JSON fields that require a URL value. This formatting rule also applies to local
         prompt overrides, regardless of the requested language.
       TEXT
-      [read(role), context, Result.contract_for(role), language_instruction].join("\n\n---\n\n")
+      sections = [read(role), Result.contract_for(role), language_instruction]
+      # Fingerprint the exact instructions read for this run, including local
+      # overrides, without making each issue a different prompt version.
+      yield Digest::SHA256.hexdigest(sections.join("\0")) if block_given?
+      sections.insert(1, context).join("\n\n---\n\n")
     end
 
     def eject(role, force: false)

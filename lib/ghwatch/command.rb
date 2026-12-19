@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require "childprocess"
+require "etc"
 require "tempfile"
 
 module Ghwatch
   class Command
-    Result = Data.define(:argv, :stdout, :stderr, :exit_code, :timed_out, :write_bytes, :cancelled_write_bytes) do
-      def initialize(write_bytes: nil, cancelled_write_bytes: nil, **fields) = super
+    Result = Data.define(:argv, :stdout, :stderr, :exit_code, :timed_out, :write_bytes, :cancelled_write_bytes,
+      :cpu_ms, :peak_rss_kib) do
+      def initialize(write_bytes: nil, cancelled_write_bytes: nil, cpu_ms: nil, peak_rss_kib: nil, **fields) = super
 
       def success?
         !timed_out && exit_code == 0
@@ -48,7 +50,7 @@ module Ghwatch
       begin
         if measure_writes && RUBY_PLATFORM.include?("linux")
           deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-          writes = agent_writes(process.pid, deadline)
+          metrics = agent_metrics(process.pid, deadline)
           timeout = [0, deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)].max
         end
         process.poll_for_exit(timeout)
@@ -66,7 +68,7 @@ module Ghwatch
         stderr: stderr_file.read,
         exit_code: timed_out ? nil : process.exit_code,
         timed_out: timed_out,
-        **(writes || {})
+        **(metrics || {})
       )
     ensure
       # Don't leave an agent running when ghwatch is interrupted mid-command.
@@ -94,13 +96,23 @@ module Ghwatch
 
     # Linux includes waited-for descendants in the parent's counters. Open
     # while it is alive and read after exit, before waitpid removes /proc/PID.
-    def agent_writes(pid, deadline)
+    def agent_metrics(pid, deadline)
       File.open("/proc/#{pid}/io") do |io|
-        until File.binread("/proc/#{pid}/stat").rpartition(") ").last.start_with?("Z ")
+        peak = nil
+        loop do
+          # After the command name, field 3 (state) is at index zero.
+          fields = File.binread("/proc/#{pid}/stat").rpartition(") ").last.split
+          if fields.first == "Z"
+            counters = io.read.scan(/^(write_bytes|cancelled_write_bytes): (\d+)$/).to_h { |key, value| [key.to_sym, value.to_i] }
+            ticks = fields[11, 4].sum(&:to_i) # utime, stime, cutime, cstime
+            return counters.merge(cpu_ms: ticks * 1000 / Etc.sysconf(Etc::SC_CLK_TCK), peak_rss_kib: peak)
+          end
           return nil if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          # VmHWM disappears at exit and covers only the CLI process.
+          high = File.binread("/proc/#{pid}/status")[/^VmHWM:\s+(\d+)/, 1]
+          peak = high.to_i if high
           sleep 0.1
         end
-        io.read.scan(/^(write_bytes|cancelled_write_bytes): (\d+)$/).to_h { |key, value| [key.to_sym, value.to_i] }
       end
     rescue SystemCallError, IOError
       nil
