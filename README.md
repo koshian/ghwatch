@@ -323,12 +323,17 @@ runs with its usual environment. Other projects default to caching disabled.
 
 For Cargo use the exact value above. On checkout or task changes ghwatch
 runs `cargo metadata --frozen --all-features --format-version 1` and cleans
-each local package by name with `cargo clean -p` for dev and release.
-This includes path dependencies outside the workspace, such as vendored
-`[patch.crates-io]` overrides. Otherwise Cargo can reuse a different checkout's
-code when the incoming source files have older timestamps. Registry and Git
-dependencies remain cached unless they share a local package's name.
-Slots from the workspace-only cleanup are refreshed on first reuse. If
+local packages by name with `cargo clean -p` for dev and release. This avoids
+using a different checkout's code when incoming files have older timestamps.
+Registry and Git dependencies remain cached unless they share a local
+package's name.
+
+ghwatch keeps packages under the workspace root's `vendor/` when the actual
+tree, root `Cargo.toml` and `Cargo.lock` match the previous run. It checks
+file contents including uncommitted files. Changes during a run, interrupted
+runs, symlinks in the tree and unreadable inputs prevent cross-checkout reuse.
+Only use this with self-contained vendored sources. Cargo still decides
+whether to rebuild retained files. Older slots refresh on first use. If
 metadata or cleanup fails, the agent uses its usual environment.
 Use this with a root Cargo workspace, a current lockfile and standard host
 profiles. Custom profiles, cross targets and separate build directories
@@ -338,6 +343,28 @@ are outside this cleanup. Scripts should read binaries from
 
 Slots persist after worktree removal and have no size limit. To reclaim
 space, stop ghwatch and its agents before removing the build-cache directory.
+
+### Agent writes
+
+On Linux, `ghwatch status` reports writes and cancellations separately for
+agent attempts completed in the last 24 hours. The counters come from
+`/proc/PID/io` and include children the agent waited for, including builds and
+tests. They omit detached processes and system-wide activity such as swap.
+They cannot measure physical SSD writes. Unavailable or timed-out samples
+are recorded as NULL and excluded from the measured count.
+
+Each model attempt, including fallbacks, gets a row in `agent_runs` in
+`.git/ghwatch/state.sqlite3`. The `cache` column records ghwatch's decision
+(`cold`, `same`, `vendor`, `refresh`, `disabled`, `busy` or `fallback`).
+To compare completed attempts by day and cache decision, run this query in SQLite.
+
+```sql
+SELECT date(started_at + seconds, 'unixepoch', 'localtime') AS day, cache,
+       count(write_bytes) AS measured, count(*) AS attempts, sum(seconds) AS seconds,
+       round(sum(write_bytes) / 1e9, 2) AS written_gb,
+       round(sum(cancelled_write_bytes) / 1e9, 2) AS cancelled_gb
+FROM agent_runs GROUP BY day, cache ORDER BY day DESC, cache;
+```
 
 ## Roles and models
 

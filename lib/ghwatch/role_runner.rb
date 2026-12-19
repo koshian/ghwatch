@@ -24,7 +24,8 @@ module Ghwatch
     }.freeze
 
     def initialize(config:, command:, prompt_store:, log: Log.new, verbose: false, limits: ModelLimits.new,
-      clock: -> { Time.now.to_i }, worktrees: nil, build_cache: nil)
+      clock: -> { Time.now.to_i }, worktrees: nil, build_cache: nil, state: nil)
+      @state = state
       @build_cache = build_cache
       @worktrees = worktrees
       @limits = limits
@@ -40,8 +41,8 @@ module Ghwatch
     def run(role, context:, cwd:, task: nil)
       invoke = lambda do
         if @build_cache && task && %w[worker reviewer deep_reviewer].include?(role.to_s)
-          @build_cache.with_slot(@config.build_cache, task.id, cwd) do |env|
-            run_models(role, context: context, cwd: cwd, task: task, env: env)
+          @build_cache.with_slot(@config.build_cache, task.id, cwd) do |env, cache|
+            run_models(role, context: context, cwd: cwd, task: task, env: env, cache: cache)
           end
         else
           run_models(role, context: context, cwd: cwd, task: task)
@@ -50,7 +51,7 @@ module Ghwatch
       @worktrees ? @worktrees.watch_agent_run(cwd, &invoke) : invoke.call
     end
 
-    def run_models(role, context:, cwd:, task: nil, env: {})
+    def run_models(role, context:, cwd:, task: nil, env: {}, cache: "disabled")
       role_config = @config.role(role)
       prompt = @prompt_store.compose(role, context: context)
       if env.key?("CARGO_TARGET_DIR")
@@ -80,6 +81,7 @@ module Ghwatch
         progress = if @verbose
           AgentProgress.new(label: "[#{role}]#{" [#{task.id}]" if task} #{target.runner}:#{target.model}")
         end
+        attempt_start = @clock.call
         invocation = runner.run(
           model: target.model,
           prompt: prompt,
@@ -87,6 +89,7 @@ module Ghwatch
           extra_args: target.args,
           progress: progress, env: env
         )
+        record_run(task, role, invocation, cache, attempt_start)
 
         if invocation.success?
           begin
@@ -143,6 +146,17 @@ module Ghwatch
     end
 
     private
+
+    def record_run(task, role, invocation, cache, started_at)
+      return unless @state
+
+      result = invocation.command_result
+      @state.record_agent_run(task_id: task&.id, role: role.to_s, runner: invocation.runner, model: invocation.model,
+        started_at: started_at, seconds: @clock.call - started_at, cache: cache,
+        write_bytes: result.write_bytes, cancelled_write_bytes: result.cancelled_write_bytes)
+    rescue => e
+      @log.warn("could not record agent writes: #{e.message}")
+    end
 
     # The longest a model is left before it is tried again, whatever its CLI
     # said: a misread message costs no more than this, and a try while still

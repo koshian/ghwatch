@@ -44,7 +44,8 @@ class BuildCacheTest < Minitest::Test
     command = Object.new
     def command.run(*argv, **options)
       output = "GHWATCH_RESULT_BEGIN\n{\"status\":\"continue\"}\nGHWATCH_RESULT_END\n"
-      Ghwatch::Command::Result.new(argv: argv, stdout: output, stderr: "", timed_out: false, exit_code: 0).tap do
+      Ghwatch::Command::Result.new(argv: argv, stdout: output, stderr: "", timed_out: false, exit_code: 0,
+        write_bytes: options.fetch(:measure_writes) ? 4096 : nil, cancelled_write_bytes: 0).tap do
         @env = options.fetch(:env)
       end
     end
@@ -54,12 +55,20 @@ class BuildCacheTest < Minitest::Test
       [role, {"models" => [{"runner" => "codex", "model" => "test"}]}]
     end
     config = Ghwatch::Config.new({"roles" => roles, "build_cache" => @settings})
-    runner = Ghwatch::RoleRunner.new(config: config, command: command, prompt_store: prompts, log: @log, build_cache: @cache)
+    path = @dir.join("state.sqlite3")
+    runner = Ghwatch::RoleRunner.new(config: config, command: command, prompt_store: prompts,
+      log: @log, build_cache: @cache, state: Ghwatch::StateStore.new(path))
     task = Ghwatch::Task.for_issue(1, branch: "branch", worktree: @dir)
     roles.each_key do |role|
       runner.run(role, context: "", cwd: @dir, task: task)
       assert_equal role != "splitter", command.env.key?("CARGO_TARGET_DIR")
       assert command.env.key?(Ghwatch::ProcessReaper::VARIABLE)
+    end
+    Sequel.sqlite(path.to_s) do |db|
+      rows = db[:agent_runs].order(:id).all
+      assert_equal roles.keys, rows.map { |row| row[:role] }
+      assert_equal %w[cold cold cold disabled], rows.map { |row| row[:cache] }
+      assert rows.all? { |row| row[:task_id] == task.id && row[:write_bytes] == 4096 }
     end
   end
 
@@ -96,10 +105,11 @@ class BuildCacheTest < Minitest::Test
     assert_equal "previous", slot.join(".owner").read
   end
 
-  def test_workspace_switch_rebuilds_older_sources_including_nonmember_patches
+  def test_workspace_switch_reuses_only_unchanged_nonmember_patches
     command = Ghwatch::Command.new
     skip unless command.executable?("cargo")
-    %w[a b a].each do |name|
+    [["a", "one", "cold"], ["b", "one", "vendor"], ["a", "two", "refresh"],
+      ["b", "one", "refresh"]].each do |name, value, decision|
       cwd = @dir.join(name)
       cwd.join("app/src").mkpath
       cwd.join("vendor/helper/src").mkpath
@@ -122,17 +132,41 @@ class BuildCacheTest < Minitest::Test
       main = cwd.join("app/src/main.rs")
       helper = cwd.join("vendor/helper/src/lib.rs")
       main.write(%(fn main(){println!("#{name} {}", ghwatch_helper::VALUE);}))
-      helper.write(%(pub const VALUE: &str = "#{name}";))
+      helper.write(%(pub const VALUE: &str = "#{value}";))
       File.utime(1, 1, main, helper)
       assert command.run("cargo", "generate-lockfile", "--offline", chdir: cwd).success?
-      @cache.with_slot(@settings, name, cwd) do |env|
+      @cache.with_slot(@settings, name, cwd) do |env, actual|
+        assert_equal decision, actual
         assert_equal @dir.join("cache/slot-1/target").to_s, env["CARGO_TARGET_DIR"], @output.string
         %w[dev release].each do |profile|
           result = command.run("cargo", "run", "--frozen", "--profile", profile, chdir: cwd, env: env)
           assert result.success?, result.text
-          assert_equal "#{name} #{name}", result.stdout.strip, profile
+          assert_equal "#{name} #{value}", result.stdout.strip, profile
+          if decision == "vendor"
+            refute_includes result.stderr, "Compiling ghwatch-helper"
+          else
+            assert_includes result.stderr, "Compiling ghwatch-helper"
+          end
         end
       end
     end
+  end
+
+  def test_edited_then_restored_vendor_and_interrupted_runs_require_refresh
+    @dir.join("vendor").mkpath
+    source = @dir.join("vendor/lib.rs")
+    source.write("original")
+    @dir.join("Cargo.toml").write("")
+    @dir.join("Cargo.lock").write("")
+    @cache.with_slot(@settings, "task", @dir) do
+      source.write("modified")
+      restored = @dir.join("original")
+      restored.write("original")
+      restored.rename(source)
+    end
+    marker = @dir.join("cache/slot-1/.owner")
+    assert_equal "pending", marker.readlines(chomp: true).last
+    assert_raises(RuntimeError) { @cache.with_slot(@settings, "task", @dir) { raise "interrupted" } }
+    assert_equal "pending", marker.readlines(chomp: true).last
   end
 end

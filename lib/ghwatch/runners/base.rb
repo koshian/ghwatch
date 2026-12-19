@@ -34,7 +34,7 @@ module Ghwatch
         argv = build_argv(model: model, extra_args: extra_args)
         timeout = Duration.seconds(@settings.fetch("timeout", "90m"))
         mark = @reaper.new_mark
-        options = {chdir: cwd, timeout: timeout, stdin: prompt, env: env.merge(ProcessReaper::VARIABLE => mark)}
+        options = {chdir: cwd, timeout: timeout, stdin: prompt, env: env.merge(ProcessReaper::VARIABLE => mark), measure_writes: true}
         options[:progress] = progress if progress
         result = begin
           @command.run(*argv, **options)

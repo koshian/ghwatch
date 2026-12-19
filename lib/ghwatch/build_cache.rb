@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "json"
+require "digest/sha2"
+require "find"
 
 module Ghwatch
   class BuildCache
@@ -11,14 +13,13 @@ module Ghwatch
     end
 
     def with_slot(settings, task_id, cwd)
-      return yield({}) unless settings["enabled"]
+      return yield({}, "disabled") unless settings["enabled"]
 
       identity = [task_id, File.expand_path(cwd), File.stat(cwd).ino].join("\n")
-      # Refresh slots last used with workspace-only cleanup, even for the same task.
-      identity += "\ncargo-local-v1" if settings.fetch("env").key?("CARGO_TARGET_DIR")
+      identity += "\ncargo-local-v2" if settings.fetch("env").key?("CARGO_TARGET_DIR")
       slots = (1..settings.fetch("slots", 2)).map { |i| @root.join("slot-#{i}") }
       # Affinity is a hint. Only the lock grants exclusive use.
-      preferred = slots.find { |slot| owner(slot) == identity }
+      preferred = slots.find { |slot| owner(slot).first == identity }
       slots.unshift(slots.delete(preferred)) if preferred
       slots.each do |slot|
         FileUtils.mkdir_p(slot)
@@ -26,25 +27,63 @@ module Ghwatch
           next unless lock.flock(File::LOCK_EX | File::LOCK_NB)
 
           env = settings.fetch("env").transform_values { |value| value.gsub("{cache}") { slot.to_s } }
-          if env.key?("CARGO_TARGET_DIR") && owner(slot) != identity && slot.join("target").exist?
-            unless clean_local_packages(slot, cwd)
+          cargo = env.key?("CARGO_TARGET_DIR")
+          previous, digest = owner(slot)
+          snapshot = vendor_snapshot(cwd) if cargo
+          decision = "cold"
+          if cargo && slot.join("target").exist?
+            reuse = snapshot && digest == snapshot.first
+            decision = if previous == identity && digest == snapshot&.first
+              "same"
+            elsif clean_local_packages(slot, cwd, reuse)
+              reuse ? "vendor" : "refresh"
+            else
               @log.warn("[#{task_id}] cannot refresh local Cargo packages, using local build paths")
-              return yield({})
+              return yield({}, "fallback")
             end
           end
-          slot.join(".owner").write(identity)
-          @log.info("[#{task_id}] using build cache #{slot.basename}")
-          return yield(env)
+          # An interrupted run must never authorize reuse on the next checkout.
+          marker = slot.join(".owner")
+          marker.write("#{identity}\npending")
+          @log.info("[#{task_id}] using build cache #{slot.basename} (#{decision})")
+          result = yield(env, decision)
+          if !snapshot || snapshot == vendor_snapshot(cwd)
+            marker.write([identity, snapshot&.first].compact.join("\n"))
+          end
+          return result
         end
       end
       @log.info("[#{task_id}] all build caches busy, using local build paths")
-      yield({})
+      yield({}, "busy")
     end
 
     private
 
+    # Compare actual inputs across checkouts, including untracked changes. Within
+    # one run also compare inode/ctime to catch edits reverted after a build.
+    def vendor_snapshot(cwd)
+      root = File.realpath(cwd)
+      vendor = File.join(root, "vendor")
+      return unless File.directory?(vendor)
+
+      digest = Digest::SHA256.new
+      changes = []
+      paths = %w[Cargo.toml Cargo.lock].map { |name| File.join(root, name) }
+      Find.find(*paths, vendor, ignore_error: false) do |path|
+        stat = File.lstat(path)
+        return nil unless stat.directory? || stat.file?
+
+        changes << [stat.ino, stat.ctime]
+        digest << path.delete_prefix(root) << "\0" << stat.mode.to_s << "\0"
+        digest << Digest::SHA256.file(path).digest if stat.file?
+      end
+      [digest.hexdigest, changes]
+    rescue SystemCallError
+      nil
+    end
+
     # Source mtimes can predate the last build in another checkout.
-    def clean_local_packages(slot, cwd)
+    def clean_local_packages(slot, cwd, reuse_vendor)
       target = slot.join("target")
       return false if target.symlink? || slot.symlink?
 
@@ -54,8 +93,12 @@ module Ghwatch
         @log.warn(metadata.stderr)
         return false
       end
+      vendor = File.join(File.realpath(cwd), "vendor") + "/"
       packages = JSON.parse(metadata.stdout).fetch("packages").filter_map do |package|
-        package.fetch("name") if package.fetch("source").nil?
+        next unless package.fetch("source").nil?
+        next if reuse_vendor && package["manifest_path"].to_s.start_with?(vendor)
+
+        package.fetch("name")
       end
       # Without any -p arguments Cargo would clean the entire profile.
       return false if packages.empty?
@@ -73,9 +116,10 @@ module Ghwatch
     end
 
     def owner(slot)
-      slot.join(".owner").read
+      lines = slot.join(".owner").read.lines(chomp: true)
+      [lines.first(4).join("\n"), lines[4]]
     rescue Errno::ENOENT
-      nil
+      []
     end
   end
 end

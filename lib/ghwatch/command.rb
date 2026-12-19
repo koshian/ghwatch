@@ -5,7 +5,9 @@ require "tempfile"
 
 module Ghwatch
   class Command
-    Result = Data.define(:argv, :stdout, :stderr, :exit_code, :timed_out) do
+    Result = Data.define(:argv, :stdout, :stderr, :exit_code, :timed_out, :write_bytes, :cancelled_write_bytes) do
+      def initialize(write_bytes: nil, cancelled_write_bytes: nil, **fields) = super
+
       def success?
         !timed_out && exit_code == 0
       end
@@ -19,7 +21,7 @@ module Ghwatch
       @log = log
     end
 
-    def run(*argv, chdir: nil, env: {}, timeout: 300, quiet: true, stdin: nil, progress: nil)
+    def run(*argv, chdir: nil, env: {}, timeout: 300, quiet: true, stdin: nil, progress: nil, measure_writes: false)
       stdout_file = Tempfile.new("ghwatch-stdout")
       stderr_file = Tempfile.new("ghwatch-stderr")
       process = ChildProcess.build(*argv.map(&:to_s))
@@ -44,6 +46,11 @@ module Ghwatch
 
       timed_out = false
       begin
+        if measure_writes && RUBY_PLATFORM.include?("linux")
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+          writes = agent_writes(process.pid, deadline)
+          timeout = [0, deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)].max
+        end
         process.poll_for_exit(timeout)
       rescue ChildProcess::TimeoutError
         timed_out = true
@@ -58,7 +65,8 @@ module Ghwatch
         stdout: stdout_file.read,
         stderr: stderr_file.read,
         exit_code: timed_out ? nil : process.exit_code,
-        timed_out: timed_out
+        timed_out: timed_out,
+        **(writes || {})
       )
     ensure
       # Don't leave an agent running when ghwatch is interrupted mid-command.
@@ -83,6 +91,20 @@ module Ghwatch
     end
 
     private
+
+    # Linux includes waited-for descendants in the parent's counters. Open
+    # while it is alive and read after exit, before waitpid removes /proc/PID.
+    def agent_writes(pid, deadline)
+      File.open("/proc/#{pid}/io") do |io|
+        until File.binread("/proc/#{pid}/stat").rpartition(") ").last.start_with?("Z ")
+          return nil if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          sleep 0.1
+        end
+        io.read.scan(/^(write_bytes|cancelled_write_bytes): (\d+)$/).to_h { |key, value| [key.to_sym, value.to_i] }
+      end
+    rescue SystemCallError, IOError
+      nil
+    end
 
     def monitor_output(stdout_path, stderr_path, progress, stop)
       Thread.new do

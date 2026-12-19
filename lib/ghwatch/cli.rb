@@ -126,7 +126,7 @@ module Ghwatch
       prompts = PromptStore.new(project: project, config: config)
       worktrees = WorktreeManager.new(project: project, config: config, github: github, command: command, log: log)
       roles = RoleRunner.new(config: config, command: command, prompt_store: prompts, log: log, verbose: options[:verbose],
-        limits: ModelLimits.new(state: state), worktrees: worktrees,
+        limits: ModelLimits.new(state: state), worktrees: worktrees, state: state,
         build_cache: BuildCache.new(project.runtime_dir.join("build-cache"), log: log))
       context_builder = ContextBuilder.new(config: config)
       categories = ReleaseCategories.new(github: github, state: state, log: log)

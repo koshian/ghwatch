@@ -12,9 +12,14 @@ module Ghwatch
     def print
       tasks = @state.tasks
       assessments = @state.assessments
+      writes = @state.recent_agent_writes
+      if writes && writes[:measured].positive?
+        @io.puts(format("Agent writes (last 24h, %d/%d runs measured) %.2f GB written, %.2f GB cancelled",
+          writes[:measured], writes[:runs], writes[:written] / 1e9, writes[:cancelled] / 1e9))
+      end
 
       if tasks.empty? && assessments.empty?
-        @io.puts("No ghwatch state yet.")
+        @io.puts("No ghwatch state yet.") unless writes && writes[:runs].positive?
         return
       end
 

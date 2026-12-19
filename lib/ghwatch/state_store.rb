@@ -160,6 +160,19 @@ module Ghwatch
       end
     end
 
+    def record_agent_run(**attributes)
+      @db[:agent_runs].insert(attributes)
+    end
+
+    def recent_agent_writes
+      since = Time.now.to_i - 86_400
+      totals = @db[:agent_runs].where { started_at + seconds >= since }.select {
+        [count(id).as(:runs), count(write_bytes).as(:measured),
+          sum(write_bytes).as(:written), sum(cancelled_write_bytes).as(:cancelled)]
+      }
+      totals.first
+    end
+
     def transaction(&block)
       @db.transaction(&block)
     end
@@ -220,6 +233,19 @@ module Ghwatch
         String :actual_basis, text: true
         String :verdict
         Integer :completed_at
+      end
+
+      @db.create_table?(:agent_runs) do
+        primary_key :id
+        String :task_id
+        String :role
+        String :runner
+        String :model
+        Integer :started_at
+        Integer :seconds
+        String :cache
+        Integer :write_bytes
+        Integer :cancelled_write_bytes
       end
 
       @db.create_table?(:settings) do
