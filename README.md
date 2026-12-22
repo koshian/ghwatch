@@ -601,6 +601,12 @@ commands on the repository run one at a time. With `-v`, one spinner line shows 
 running. A new install, or INT, takes over once both lanes have finished their current
 action. The setting is read at startup.
 
+During long waits the scheduler checks both lane threads every minute, without
+polling GitHub more often. If a lane exits unexpectedly, the scheduler logs the
+restart and starts only that lane, at most once a minute. The lane reads the
+current task state again. A slow or stalled thread that is still alive is left
+alone to avoid running an action twice.
+
 Each cycle discovers and processes existing PR tasks before triaging issues and running
 tasks without a PR. PR rework, review, merging and finalization take precedence over new
 issue implementation. Human waits and future retries are still respected, so a blocked PR

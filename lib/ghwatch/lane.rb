@@ -19,12 +19,29 @@ module Ghwatch
       @after = after
       @idle = idle
       @busy = false
+      @stopping = false
       @wakeup_reader, @wakeup_writer = IO.pipe
     end
 
+    # Only the scheduler starts lanes. Reuse the lane (and its wake pipe)
+    # so the other lane can still signal it after a restart.
     def start
-      @stopping = false
-      @thread = Thread.new { work until @stopping }
+      return if @stopping || @thread&.alive?
+
+      if @thread
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return if @last_restart && now - @last_restart < IDLE_CHECK
+
+        @last_restart = now
+        @log.warn("#{@name} lane exited unexpectedly; restarting")
+      end
+      @thread = Thread.new do
+        work until @stopping
+      rescue => e
+        @log.error("#{@name} lane failed: #{e.class}: #{e.message}")
+      ensure
+        @busy = false
+      end
     end
 
     def wake
@@ -48,9 +65,6 @@ module Ghwatch
       actions = @task_engine.run_due(lane: @name, stop_requested: -> { @stopping })
       worked = actions.positive?
       worked = @after.call(actions) || worked if @after && !@stopping
-    rescue => e
-      @log.error("#{@name} lane failed: #{e.class}: #{e.message}")
-    ensure
       @busy = false
       due = !@stopping && @task_engine.due?(lane: @name)
       report_idle if worked && !@stopping && !due

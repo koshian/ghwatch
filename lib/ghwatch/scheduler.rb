@@ -2,8 +2,8 @@
 
 module Ghwatch
   class Scheduler
-    # How often a long wait checks whether a new ghwatch was installed.
-    UPDATE_CHECK_INTERVAL = 60
+    # Check the lanes and installed version even during a long idle poll.
+    HEALTH_CHECK_INTERVAL = 60
     # A cycle at least this long is followed by another look at GitHub
     # before waiting.
     RECHECK_AFTER = 60
@@ -81,11 +81,11 @@ module Ghwatch
       worker = Lane.new(name: :worker, task_engine: @task_engine, log: @log, after: ->(actions) { triage_after(actions) }, idle: idle)
       review = Lane.new(name: :review, task_engine: @task_engine, log: @log, after: ->(actions) { triage_soon(actions, worker) }, idle: idle)
       lanes.push(worker, review)
-      lanes.each(&:start)
       while @running && !updated?
+        lanes.each(&:start)
         look_at_github
         lanes.each(&:wake)
-        wait(lanes.any?(&:busy?) ? RECHECK_AFTER : @config.poll_interval, retries: false)
+        wait(lanes.any?(&:busy?) ? RECHECK_AFTER : @config.poll_interval, lanes: lanes)
       end
       # A new install takes over once no agent runs.
       @log.info("waiting for the running agents to finish") if lanes.any?(&:busy?)
@@ -199,8 +199,9 @@ module Ghwatch
 
     # Sleeps for the poll interval, but returns as soon as a stop is requested.
     # A trapped signal does not interrupt Kernel#sleep, so wait on a self-pipe.
-    def wait(seconds, retries: true)
-      retry_at = retries && @task_engine.next_retry_at
+    def wait(seconds, lanes: nil)
+      # Parallel lanes handle their own retry deadlines.
+      retry_at = !lanes && @task_engine.next_retry_at
       if retry_at
         retry_delay = [retry_at - Time.now.to_i, 1].max
         seconds = [seconds, retry_delay].min
@@ -210,8 +211,12 @@ module Ghwatch
       @log.info("waiting until #{deadline.iso8601} for the next check (#{seconds}s)")
       checking = @self_update&.enabled?
       while @running && (remaining = deadline - Time.now) > 0
-        break if IO.select([@wakeup_reader], nil, nil, checking ? [remaining, UPDATE_CHECK_INTERVAL].min : remaining)
+        timeout = (checking || lanes) ? [remaining, HEALTH_CHECK_INTERVAL].min : remaining
+        break if IO.select([@wakeup_reader], nil, nil, timeout)
+        break unless @running
         break if checking && updated?
+
+        lanes&.each(&:start)
       end
     end
 

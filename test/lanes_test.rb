@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 require "ostruct"
 require "stringio"
 
@@ -53,8 +54,9 @@ class LanesTest < Minitest::Test
       task.transition_to("waiting_for_human_test")
     end
     @locks = Ghwatch::TaskLocks.new
+    @state = State.new([@issue, @review])
     @engine = Ghwatch::TaskEngine.new(
-      state: State.new([@issue, @review]), github: Github.new, human_channel: nil, worker_action: worker,
+      state: @state, github: Github.new, human_channel: nil, worker_action: worker,
       reviewer_action: reviewer, finalizer_action: nil, config: OpenStruct.new(retry_after: 60),
       log: Ghwatch::Log.new(StringIO.new), locks: @locks
     )
@@ -83,6 +85,74 @@ class LanesTest < Minitest::Test
     assert_equal "implementing", @issue.state
     refute @engine.due?(lane: :review)
     assert @engine.due?(lane: :worker)
+  end
+
+  def test_a_failure_checking_for_more_work_is_logged_and_the_lane_can_resume
+    %i[due? next_retry_at].each_with_index do |check, i|
+      out = StringIO.new
+      lane = Ghwatch::Lane.new(name: :review, task_engine: @engine, log: Ghwatch::Log.new(out))
+      @review.state = "waiting_for_review"
+      @review.retry_at = Time.now.to_i
+      @engine.stub(check, ->(**) { raise Errno::ENOSPC }) do
+        assert lane.start.join(5)
+      end
+      assert_equal [:reviewed, "issue-2"], @events.pop(timeout: 1)
+      refute lane.busy?
+      assert_includes out.string, "review lane failed: Errno::ENOSPC"
+
+      other = Ghwatch::Task.for_pr(21 + i)
+      other.retry_at = Time.now.to_i
+      @state.tasks << other
+      lane.start
+      assert_equal [:reviewed, other.id], @events.pop(timeout: 5), out.string
+      assert_includes out.string, "review lane exited unexpectedly; restarting"
+      assert @events.empty?, "the completed review was not replayed"
+    ensure
+      lane.stop
+      lane.join
+    end
+  end
+
+  def test_an_unexpected_exit_during_work_does_not_leave_the_lane_busy_or_restart_in_a_loop
+    engine = Object.new
+    def engine.run_due(**) = Thread.exit
+    lane = Ghwatch::Lane.new(name: :worker, task_engine: engine, log: Ghwatch::Log.new(StringIO.new))
+    assert lane.start.join(5)
+    refute lane.busy?
+    Process.stub(:clock_gettime, 100) do
+      assert lane.start.join(5)
+      assert_nil lane.start
+    end
+    Process.stub(:clock_gettime, 100 + Ghwatch::Lane::IDLE_CHECK) do
+      assert lane.start.join(5)
+    end
+    lane.stop
+    assert_nil lane.start
+  end
+
+  def test_a_long_poll_checks_the_lanes_without_polling_github_or_waking_a_busy_worker
+    lane = Ghwatch::Lane.new(name: :worker, task_engine: @engine, log: Ghwatch::Log.new(StringIO.new))
+    lane.start
+    assert_equal [:worker_started, "issue-1"], @events.pop(timeout: 5)
+    scheduler = Ghwatch::Scheduler.new(task_engine: @engine, review_intake: nil, issue_triage: nil,
+      config: nil, github: nil, log: Ghwatch::Log.new(StringIO.new))
+    checks = []
+    review = Object.new
+    review.define_singleton_method(:start) { checks << :review }
+    waits = []
+    select = ->(_, _, _, seconds) {
+      waits << seconds
+      waits.size == 2
+    }
+    IO.stub(:select, select) { scheduler.send(:wait, 600, lanes: [lane, review]) }
+    assert_equal [60, 60], waits
+    assert_equal [:review], checks
+    assert lane.busy?
+    assert @events.empty?
+  ensure
+    lane.stop
+    @release << true
+    lane.join
   end
 
   def test_looking_at_github_leaves_a_task_another_thread_acts_on
