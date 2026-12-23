@@ -36,8 +36,8 @@ checks_poll_interval = "10m"
 file_found_issues = true
 
 [triage]
-# Issues unchanged since their last assessment are not judged again until
-# this long has passed; deferred ones are also judged again after a merge.
+# Expiry for unchanged assessments. Questions and explicit maintainer holds
+# wait for input. A merge also triggers a review of dependency waits.
 reassess_after = "1d"
 # When set, issues in any other milestone are left for later: they are not
 # triaged or started. Issues without a milestone are triaged as usual.

@@ -33,8 +33,8 @@ class TriageDiscussionTest < Minitest::Test
 
     def setting(key) = nil
 
-    def save_assessment(number, status:, reason:, comment:, signature:, at: nil, issue_updated_at: nil, **)
-      @assessments[number] = {status: status, reason: reason, comment: comment}
+    def save_assessment(number, status:, reason:, comment:, signature:, wait_for: nil, **)
+      @assessments[number] = {status: status, reason: reason, comment: comment, issue_signature: signature, wait_for: wait_for}
     end
   end
 
@@ -57,6 +57,7 @@ class TriageDiscussionTest < Minitest::Test
                   "reason" => "loose idea", "comment" => "Should CayenChat have a comic view?"}
     save(discussion)
     save(discussion)
+    save(discussion.merge("reason" => "unclear", "comment" => "Do we want a comic view?"))
     assert_equal [[1, "triage-question", "Should CayenChat have a comic view?"]], @github.posted
     assert_equal "discussion", @state.assessment(1)[:status]
 

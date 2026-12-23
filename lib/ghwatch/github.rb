@@ -162,6 +162,23 @@ module Ghwatch
     # decision; anyone else's (including the reporter's) cannot.
     MAINTAINER_ASSOCIATIONS = %w[OWNER MEMBER COLLABORATOR].freeze
 
+    def self.human_comment?(comment)
+      !comment["body"].to_s.include?(MARKER_PREFIX) && comment.dig("user", "type") != "Bot" &&
+        !comment.dig("user", "login").to_s.end_with?("[bot]")
+    end
+
+    def self.maintainer_comment?(comment)
+      human_comment?(comment) && MAINTAINER_ASSOCIATIONS.include?(comment["author_association"] || comment["authorAssociation"])
+    end
+
+    def self.maintainer_issue?(issue)
+      MAINTAINER_ASSOCIATIONS.include?(issue["authorAssociation"]) && !found_issue?(issue) && !split_part?(issue)
+    end
+
+    def self.maintainer_input?(issue)
+      maintainer_issue?(issue) || Array(issue["comments"]).any? { |comment| maintainer_comment?(comment) }
+    end
+
     def issue(number)
       gh_json(
         "issue", "view", number.to_s,

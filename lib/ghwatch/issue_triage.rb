@@ -48,20 +48,21 @@ module Ghwatch
       quiet, maybe = candidates.partition do |summary|
         assessment = previous[summary["number"]]
         assessment && summary["updatedAt"] && assessment[:issue_updated_at] == summary["updatedAt"] &&
-          assessment[:issue_signature].to_s.end_with?(dependency_suffix(summary)) &&
+          (assessment[:wait_for] || assessment[:issue_signature].to_s.end_with?(dependency_suffix(summary))) &&
           current?(summary["number"], assessment)
       end
       details = maybe.map { |summary| @github.issue(summary["number"]) }
       relabeled, changed = details.partition { |issue| unchanged?(issue, previous[issue["number"]]) }
       relabeled.each do |issue|
-        @state.touch_assessment(issue["number"], signature: assessment_signature(issue), issue_updated_at: issue["updatedAt"])
+        wait_for = previous.fetch(issue["number"])[:wait_for]
+        @state.touch_assessment(issue["number"], signature: assessment_signature(issue, wait_for), issue_updated_at: issue["updatedAt"])
       end
       unchanged = quiet.map { |summary| summary["number"] } + relabeled.map { |issue| issue["number"] }
       return start_issues(ready_numbers(unchanged, previous).first(available_slots)) if changed.empty?
 
       @log.info("triage: #{changed.size} changed issue(s); #{unchanged.size} kept as assessed")
       references = @dependencies.references
-      changed = close_finished_splits(changed, references)
+      changed = close_finished_splits(changed, references, previous)
       changed = screen(changed, previous, references)
 
       unless changed.empty?
@@ -89,7 +90,7 @@ module Ghwatch
     private
 
     def unchanged?(issue, previous)
-      return false unless previous && previous[:issue_signature] == assessment_signature(issue)
+      return false unless previous && previous[:issue_signature] == assessment_signature(issue, previous[:wait_for])
 
       current?(issue["number"], previous)
     end
@@ -110,12 +111,24 @@ module Ghwatch
       ":#{JSON.generate([@dependencies.parent_work(issue), dependencies & @open_issue_numbers])}"
     end
 
-    def assessment_signature(issue)
-      @github.issue_content_signature(issue) + dependency_suffix(issue)
+    def assessment_signature(issue, wait_for = nil)
+      case wait_for
+      when "maintainer"
+        # Anyone can respond, but only a maintainer can lift an explicit hold.
+        comments = Array(issue["comments"]).select { |comment| Github.maintainer_comment?(comment) }
+        @github.issue_content_signature(issue.slice("number").merge("comments" => comments))
+      when "reply"
+        comments = Array(issue["comments"]).select { |comment| Github.human_comment?(comment) }
+        @github.issue_content_signature(issue.merge("comments" => comments))
+      else
+        @github.issue_content_signature(issue) + dependency_suffix(issue)
+      end
     end
 
     # Whether an assessment still holds for an issue that did not change.
     def current?(number, previous)
+      return true if previous[:wait_for] == "maintainer"
+      return !previous[:comment].to_s.strip.empty? if previous[:wait_for] == "reply"
       return false if START_STATUSES.include?(previous[:status]) && invalid_size?(number, previous)
 
       assessed = previous[:updated_at].to_i
@@ -173,14 +186,12 @@ module Ghwatch
     MILESTONES_KEY = "active_milestones"
     MILESTONES_CHANGED_KEY = "active_milestones_changed_at"
 
-    # When the milestones ghwatch works on change, every assessment made
-    # before is judged again: an issue put off to a milestone now worked on
-    # waits no longer.
+    # Changing active milestones can end a dependency wait.
     def note_milestones
       active = JSON.generate(Array(@config.active_milestones).sort)
       return if @state.setting(MILESTONES_KEY) == active
 
-      @log.info("triage: the active milestones are now #{active}; judging every issue again") if @state.setting(MILESTONES_KEY)
+      @log.info("triage: the active milestones are now #{active}; refreshing assessments") if @state.setting(MILESTONES_KEY)
       @state.set_setting(MILESTONES_KEY, active)
       @state.set_setting(MILESTONES_CHANGED_KEY, assessed_at)
     end
@@ -198,7 +209,8 @@ module Ghwatch
       # An open tracker can mislead screening even after every dependency
       # finished, including before the last assessment.
       fresh = issues.reject do |issue|
-        next true if @dependencies.parent_work(issue) || before_milestones?(previous[issue["number"]])
+        prior = previous[issue["number"]]
+        next true if prior&.dig(:wait_for) || @dependencies.parent_work(issue) || before_milestones?(prior)
 
         dependencies = Github.split_dependencies(issue)
         next false if dependencies.empty?
@@ -216,9 +228,16 @@ module Ghwatch
         decision = settled[number] or next false
 
         prior = previous[number]
-        reason = (prior && prior[:status] == decision[:status]) ? prior[:reason] : "settled by #{decision[:model]} screening"
+        reason = if decision[:wait_for] == "maintainer"
+          "postponed until a maintainer gives further instructions (#{decision[:model]})"
+        elsif prior && prior[:status] == decision[:status]
+          prior[:reason]
+        else
+          "settled by #{decision[:model]} screening"
+        end
         @state.save_assessment(number, status: decision[:status], reason: reason, comment: nil,
-          signature: assessment_signature(issue), at: assessed_at, issue_updated_at: issue["updatedAt"])
+          wait_for: decision[:wait_for], signature: assessment_signature(issue, decision[:wait_for]),
+          at: assessed_at, issue_updated_at: issue["updatedAt"])
         true
       end
     end
@@ -295,6 +314,15 @@ module Ghwatch
           comment = nil
         end
 
+        # Old questions get one chance to be recognized as an explicit
+        # deferral. Without new input no other action is warranted.
+        pending_question = question_pending?(issue, previous)
+        if status != "deferred" && pending_question && !previous[:wait_for]
+          @state.save_assessment(number, status: previous[:status], reason: previous[:reason], comment: previous[:comment],
+            wait_for: "reply", signature: assessment_signature(issue, "reply"), at: assessed_at, issue_updated_at: issue["updatedAt"])
+          next
+        end
+
         # Waiting for an answer to nothing never ends; the issue is judged
         # again next time instead.
         if QUESTION_STATUSES.include?(status) && comment.to_s.strip.empty?
@@ -315,14 +343,21 @@ module Ghwatch
           end
         end
 
-        if should_post_blocker?(status, comment, previous, reason)
+        wait_for = if QUESTION_STATUSES.include?(status)
+          "reply"
+        elsif status == "deferred" && assessment["status"] == "deferred" &&
+            assessment["wait_for"] == "maintainer" && Github.maintainer_input?(issue)
+          "maintainer"
+        end
+        # Snapshot the input seen by triage. A reply while posting belongs to
+        # the next poll, even if it arrives before save_assessment.
+        if wait_for == "reply" && !pending_question
           @github.post_issue_comment(
             number,
             comment,
             kind: "triage-question",
             model_signature: outcome.signature
           )
-          issue = @github.issue(number)
         end
 
         # A failed correction must not leave a single PR running under size:13.
@@ -336,7 +371,8 @@ module Ghwatch
           status: status,
           reason: reason,
           comment: comment,
-          signature: assessment_signature(issue),
+          wait_for: wait_for,
+          signature: assessment_signature(issue, wait_for),
           at: assessed_at,
           issue_updated_at: issue["updatedAt"],
           size: size,
@@ -368,8 +404,10 @@ module Ghwatch
     # A split issue whose parts are all completed is closed here, whatever a
     # model would say: one that reads it as ready would redo the parts.
     # Returns the issues left to judge.
-    def close_finished_splits(issues, references)
+    def close_finished_splits(issues, references, previous)
       issues.reject do |issue|
+        next false if previous[issue["number"]]&.dig(:wait_for) == "maintainer"
+
         parts = split_parts(issue)
         next false if parts.empty?
 
@@ -421,11 +459,17 @@ module Ghwatch
       Github::MAINTAINER_ASSOCIATIONS.include?(association)
     end
 
-    def should_post_blocker?(status, comment, previous, reason)
-      return false unless QUESTION_STATUSES.include?(status)
-      return false if comment.to_s.strip.empty?
+    def question_pending?(issue, previous)
+      return false unless previous && QUESTION_STATUSES.include?(previous[:status]) && !previous[:comment].to_s.strip.empty?
+      return previous[:issue_signature] == assessment_signature(issue, "reply") if previous[:wait_for] == "reply"
 
-      previous.nil? || previous[:reason] != reason || previous[:comment] != comment
+      # Reconstruct legacy snapshots including the original question, without
+      # later automated posts. Dependencies may have changed independently.
+      cutoff = previous[:issue_updated_at]
+      comments = Array(issue["comments"]).reject do |comment|
+        cutoff && (comment["created_at"] || comment["createdAt"]).to_s > cutoff && !Github.human_comment?(comment)
+      end
+      previous[:issue_signature].to_s.start_with?(@github.issue_content_signature(issue.merge("comments" => comments)))
     end
 
     def start_issues(numbers)

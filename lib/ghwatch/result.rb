@@ -127,6 +127,7 @@ module Ghwatch
             {
               "issue": 123,
               "status": "ready|split|blocked|discussion|deferred|followup|skip|close",
+              "wait_for": "maintainer only for an explicit indefinite hold, otherwise null",
               "concern": "value|harmful|architecture|other, only for discussion",
               "reason": "short factual reason",
               "comment": "human-facing clarification request, discussion points, closing note, or null",
@@ -159,8 +160,11 @@ module Ghwatch
         any earlier wait for that parent and assess the child on its own merits now. If the
         task is active or the PR is unmerged, defer. If unknown, check the evidence before assuming completion.
 
-        A blocked issue needs human information or a human decision now; its comment asks for
-        it, repeating an earlier question that is still unanswered. Once the answers needed
+        When a maintainer explicitly postpones work until further instruction, use
+        deferred with wait_for set to "maintainer" and comment null. A dependency,
+        release or other event that permits work to resume uses deferred with wait_for null.
+        A blocked issue needs human information or a human decision now. Ask only
+        for what is missing after reading the replies. Once the answers needed
         have arrived, the issue is no longer blocked. A discussion issue needs a maintainer to
         decide whether and how to do it; its comment states the concern and the decision
         needed, with options. ghwatch does not keep a blocked or discussion assessment without

@@ -127,8 +127,7 @@ module Ghwatch
       data.fetch("triage", {})
     end
 
-    # An issue unchanged since its last assessment is not judged again until
-    # this much time has passed (deferred ones also after any merge).
+    # Expiry for unchanged assessments except those waiting for human input.
     def reassess_after
       Duration.seconds(triage.fetch("reassess_after", "1d"))
     end

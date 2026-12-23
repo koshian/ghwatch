@@ -63,10 +63,11 @@ module Ghwatch
     # size: triage's estimate of the work (see Estimates); nil keeps the one
     # saved before, as when screening settles an issue.
     def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil,
-      size: nil, size_basis: nil)
+      size: nil, size_basis: nil, wait_for: nil)
       row = {
         issue_number: number,
         status: status,
+        wait_for: wait_for,
         reason: reason,
         comment: comment,
         issue_signature: signature,
@@ -223,6 +224,10 @@ module Ghwatch
         @db.alter_table(:issue_assessments) { add_column :issue_updated_at, String }
       end
 
+      unless @db[:issue_assessments].columns.include?(:wait_for)
+        @db.alter_table(:issue_assessments) { add_column :wait_for, String }
+      end
+
       unless @db[:issue_assessments].columns.include?(:size)
         @db.alter_table(:issue_assessments) do
           add_column :size, Integer
@@ -276,6 +281,7 @@ module Ghwatch
     def deserialize_assessment(row)
       {
         status: row[:status],
+        wait_for: row[:wait_for],
         reason: row[:reason],
         comment: row[:comment],
         issue_signature: row[:issue_signature],

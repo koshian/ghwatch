@@ -33,10 +33,13 @@ class StateStoreTest < Minitest::Test
 
       state = Ghwatch::StateStore.new(path)
       assert_nil state.assessment(3)[:issue_updated_at]
+      assert_nil state.assessment(3)[:wait_for]
+      state.save_assessment(4, status: "deferred", reason: "paused", comment: nil, signature: "a", wait_for: "maintainer")
+      assert_equal "maintainer", Ghwatch::StateStore.new(path).assessment(4)[:wait_for]
       state.save_assessment(4, status: "ready", reason: "r", comment: nil, signature: "s", at: 5, issue_updated_at: "t1")
       state.touch_assessment(4, signature: "s2", issue_updated_at: "t2")
       assert_equal({status: "ready", reason: "r", comment: nil, issue_signature: "s2", issue_updated_at: "t2", updated_at: 5,
-      size: nil, size_basis: nil}, state.assessment(4))
+      size: nil, size_basis: nil, wait_for: nil}, state.assessment(4))
     end
   end
 end

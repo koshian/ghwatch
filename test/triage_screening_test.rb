@@ -71,9 +71,9 @@ class TriageScreeningTest < Minitest::Test
     def assessment(number) = @assessments[number]
 
     def save_assessment(number, status:, reason:, comment:, signature:, at: Time.now.to_i, issue_updated_at: nil,
-      size: nil, size_basis: nil)
+      size: nil, size_basis: nil, wait_for: nil)
       previous = @assessments[number] || {}
-      @assessments[number] = {status: status, reason: reason, comment: comment,
+      @assessments[number] = {status: status, reason: reason, comment: comment, wait_for: wait_for,
                               issue_signature: signature, issue_updated_at: issue_updated_at, updated_at: at,
                               size: size || previous[:size], size_basis: size ? size_basis : previous[:size_basis]}
     end
@@ -126,15 +126,17 @@ class TriageScreeningTest < Minitest::Test
   end
 
   class Client
-    attr_reader :calls, :states
+    attr_reader :calls, :states, :questions
 
-    def initialize(answers) = (@answers = answers) && (@calls = []) && (@states = [])
+    def initialize(answers) = (@answers = answers) && (@calls = []) && (@states = []) && (@questions = [])
 
     def evaluate(state:, questions:)
       number = state.dig("issue", "number")
       @calls << number
       @states << state
+      @questions << questions.keys
       raise Ghwatch::Jev::Error, "HTTP 529: overloaded" if @answers[number] == :error
+      return {"model" => "jev-1.14.0", "answers" => @answers[number]} if @answers[number].is_a?(Hash)
 
       choice, confidence = @answers.fetch(number)
       {"model" => "jev-1.13.0", "answers" => {"status" => {"type" => "choice", "choice" => choice, "confidence" => confidence}}}
@@ -645,6 +647,116 @@ class TriageScreeningTest < Minitest::Test
     triage(roles, client).run
     assert_equal [2, 3], client.calls
     assert_equal [[1]], roles.calls
+  end
+
+  def hold_answers(decision: 1.0, change: 1.0, changed: false)
+    {"decision" => {"choice" => "postponed", "confidence" => decision},
+     "change" => {"choice" => changed ? "changed" : "unchanged", "confidence" => change}}
+  end
+
+  def use_real_signatures
+    github = Ghwatch::Github.new(project: nil, command: nil)
+    @github.define_singleton_method(:issue_content_signature) { |item| github.issue_content_signature(item) }
+  end
+
+  def test_jev_can_recognize_an_old_discussion_as_a_maintainer_hold
+    use_real_signatures
+    item = issue(549, body: "x" * 16_000 + "Hold until further notice").merge("authorAssociation" => "OWNER", "updatedAt" => "t1")
+    item["comments"] = Array.new(38) { {"author_association" => "OWNER", "body" => "<!-- ghwatch:triage-question:id -->"} }
+    @github.issues = {549 => item}
+    @state.save_assessment(549, status: "discussion", reason: "idea", comment: "Which approach?",
+      signature: @github.issue_content_signature(item), issue_updated_at: "t1")
+    @state.backdate(549, 86_401)
+    client = Client.new(549 => hold_answers)
+    roles = Roles.new { |numbers| assessed(numbers, status: "ready") }
+    triage(roles, client).run
+    assert_equal [%w[decision change]], client.questions
+    assert_equal item["body"], client.states.first.dig("issue", "body")
+    assert_empty client.states.first.dig("issue", "comments")
+    assert_equal %w[deferred maintainer], @state.assessment(549).values_at(:status, :wait_for)
+
+    @state.backdate(549, 86_401)
+    @github.merged_at = Time.now.to_i
+    @state.settings = {"active_milestones" => '["previous"]'}
+    triage(roles, client).run
+    item["updatedAt"] = "t2"
+    item["comments"].push({"body" => "Resume", "author_association" => "NONE"},
+      {"body" => "Resume", "author_association" => "OWNER", "user" => {"type" => "Bot"}})
+    triage(roles, client).run
+    assert_empty @github.comments
+    assert_empty roles.calls
+    assert_empty @state.started
+
+    item["updatedAt"] = "t3"
+    item["comments"] << {"body" => "Resume", "author_association" => "MEMBER"}
+    triage(roles, client).run
+    assert_equal [549], client.calls
+    assert_equal [549], @state.started
+    assert_nil @state.assessment(549)[:wait_for]
+  end
+
+  def test_a_new_hold_requires_both_confidences_and_maintainer_input
+    @github.issues = (1..6).to_h { |n| [n, issue(n).merge("authorAssociation" => "OWNER")] }
+    @github.issues[5]["authorAssociation"] = "NONE"
+    @github.issues[5]["comments"] << {"body" => "<!-- ghwatch:triage-question:id -->", "author_association" => "OWNER"}
+    @github.issues[6]["body"] = "x" * 61_000
+    client = Client.new(1 => hold_answers(decision: 0.8, change: 0.8), 2 => hold_answers(decision: 0.77),
+      3 => hold_answers(change: 0.79), 4 => hold_answers(changed: true), 5 => hold_answers)
+    roles = Roles.new { |numbers| assessed(numbers) }
+    triage(roles, client).run
+    assert_equal [1, 2, 3, 4, 5], client.calls
+    assert_equal %w[status decision change], client.questions.first
+    assert_equal ["status"], client.questions.last
+    assert_equal [[2, 3, 4, 5, 6]], roles.calls
+    assert_equal %w[deferred maintainer], @state.assessment(1).values_at(:status, :wait_for)
+    assert_nil @state.assessment(2)[:wait_for]
+  end
+
+  def test_llm_can_record_a_maintainer_hold_when_screening_fails
+    @github.issues = {1 => issue(1), 2 => issue(2)}
+    @github.issues[1]["comments"] << {"body" => "Not until I ask", "author_association" => "OWNER"}
+    roles = Roles.new do |numbers|
+      {"assessments" => numbers.map { |n| {"issue" => n, "status" => "deferred", "wait_for" => "maintainer"} }}
+    end
+    triage(roles, Client.new(1 => :error)).run
+    assert_equal "maintainer", @state.assessment(1)[:wait_for]
+    assert_nil @state.assessment(2)[:wait_for]
+  end
+
+  def test_question_waits_for_human_input_despite_time_or_automatic_comments
+    use_real_signatures
+    item = issue(1)
+    @github.issues = {1 => item}
+    client = Client.new(1 => ["blocked", 1.0])
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "blocked", "comment" => "Which OS?"}]} }
+    triage(roles, client).run
+    @state.backdate(1, 90_000)
+    item["comments"] << {"body" => "<!-- ghwatch:triage-question:id -->"}
+    triage(roles, client).run
+    assert_equal [[1]], roles.calls
+    assert_equal [[1, "Which OS?"]], @github.comments
+    item["comments"] << {"body" => "macOS"}
+    triage(roles, client).run
+    assert_equal [[1], [1]], roles.calls
+    assert_equal [1], client.calls
+  end
+
+  def test_old_question_with_no_new_human_input_is_migrated_silently
+    use_real_signatures
+    item = issue(1).merge("authorAssociation" => "OWNER")
+    @github.issues = {1 => item}
+    @state.save_assessment(1, status: "discussion", reason: "idea", comment: "Proceed?",
+      signature: @github.issue_content_signature(item), issue_updated_at: "2026-12-22T00:00:00Z")
+    @state.backdate(1, 90_000)
+    item["comments"] << {"body" => "summary", "user" => {"type" => "Bot"}, "created_at" => "2026-12-23T00:00:00Z"}
+    client = Client.new(1 => hold_answers(decision: 0.77))
+    roles = Roles.new { {"assessments" => [{"issue" => 1, "status" => "discussion", "comment" => "What next?"}]} }
+    triage(roles, client).run
+    @state.backdate(1, 90_000)
+    triage(roles, client).run
+    assert_empty @github.comments
+    assert_equal [[1]], roles.calls
+    assert_equal ["reply", "Proceed?"], @state.assessment(1).values_at(:wait_for, :comment)
   end
 
   def test_screening_is_given_the_state_of_what_the_issue_mentions_and_which_comments_are_new

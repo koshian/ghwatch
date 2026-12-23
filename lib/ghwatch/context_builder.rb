@@ -17,6 +17,8 @@ module Ghwatch
         missing human information or a human decision. Use deferred when the issue explicitly
         waits for a future dependency, upgrade, release, external event, or other condition.
         Do not ask humans to repeat decisions already present in the issue discussion.
+        An explicit hold is a decision. Keep a previous deferred wait_for=maintainer
+        until a maintainer explicitly lifts it. Design notes alone do not lift it.
         `referenced` gives the current state of the issues and pull requests a candidate
         mentions as #N: a wait for a pull request that is merged or an issue that is closed
         is over, so judge what remains rather than repeating the wait.
@@ -417,7 +419,7 @@ module Ghwatch
 
       issue.slice("number", "title", "state", "url", "body", "updatedAt", "splitPlan", "parentWork", "relatedIssues").merge(
         "author" => login(issue["author"]),
-        "authorIsMaintainer" => Github.found_issue?(issue) ? false : maintainer(issue["authorAssociation"]),
+        "authorIsMaintainer" => Github.maintainer_issue?(issue),
         "filedByGhwatch" => Github.found_issue?(issue) || nil,
         "labels" => Array(issue["labels"]).map { |label| label["name"] },
         "milestone" => issue.dig("milestone", "title"),
@@ -466,7 +468,7 @@ module Ghwatch
         {
           "id" => comment["id"],
           "author" => login(comment["user"] || comment["author"]),
-          "authorIsMaintainer" => maintainer(comment["author_association"] || comment["authorAssociation"]),
+          "authorIsMaintainer" => Github.human_comment?(comment) && maintainer(comment["author_association"] || comment["authorAssociation"]),
           "createdAt" => comment["created_at"] || comment["createdAt"],
           "body" => comment["body"]
         }.compact

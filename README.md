@@ -787,8 +787,8 @@ The triage role classifies issues as:
 - `ready` — autonomous implementation can start now
 - `blocked` — a human answer is required now
 - `discussion` — a maintainer must first decide whether and how to do it
-- `deferred` — intentionally waiting for a future dependency/event, including a parent issue
-  whose child issues are still open
+- `deferred` — waiting for a dependency, event or explicit instruction to resume work.
+  This includes a parent issue whose child issues are still open
 - `followup` — the issue's own work is done, and only a person's verification or reply is worth watching
 - `skip` — not actionable for ghwatch
 - `close` — nothing left to do or watch, such as a parent issue whose child issues are all
@@ -800,26 +800,38 @@ left waits for CI or a person, and only while a worker slot is free: issues are 
 when a worker can take one. New, reopened and newly discussed issues are therefore picked
 up on the next idle poll. It runs in up to three stages and skips work it has already done:
 
-1. An issue unchanged since its last assessment is not judged again until
-   `triage.reassess_after` (default `1d`) has passed. Unchanged means the same state,
+1. When a maintainer explicitly postpones work until further notice, ghwatch records
+   `deferred` with `wait_for=maintainer` locally. To resume, a maintainer must comment
+   on the issue. Changes to maintainer comments go to the triage role to check for
+   a new instruction. For `blocked` and `discussion`, ghwatch asks once and waits
+   for changes to the title, body or human comments. These waits survive restarts
+   and have no time limit. Bot comments, ghwatch posts, relabeling and unrelated
+   merges leave them in place.
+
+   Other assessments expire after `triage.reassess_after` (default `1d`).
+   Unchanged means the same state,
    title, body and comments; ghwatch relabeling an issue does not count, and an issue
    whose `updatedAt` in the issue list is the one last seen usually needs no further read.
    A split part is reassessed when a declared dependency appears in or disappears
    from the open issue list. ghwatch checks the dependency itself to verify completion.
    An issue that is still open after its task finished (reopened, or waiting for
-   verification) is judged again. A `deferred` or `followup` issue is also judged again after any PR
+   verification) is judged again. An event-based `deferred` or `followup` issue is also judged again after any PR
    merge or issue close, since that is usually what it waits for. An unchanged
    `ready` issue starts as soon as a worker slot opens. Issues that are ready start oldest
    (lowest number) first; the model decides which are ready, not the order.
 2. With `[triage.screening]` enabled, a decision model (TypeSafe Jev, `POST /v1/systemone`)
-   judges each changed issue. It is given the issue, its comments (dated, with the ones
+   judges eligible issues. It is given the full issue body, human comments (dated, with the ones
    posted since the last assessment marked), the open PRs, and the current state of the
    issues and PRs it mentions as `#N`, so it can tell whether what a `deferred` issue waits
-   for is done. Only a confident (`min_confidence`, default 0.8) `deferred`,
-   `followup` or `skip` is settled there, and `deferred` only for an issue already
-   assessed `deferred`: the model tends to take any open issue an issue mentions as what
-   it waits for, so the LLM decides when an issue starts to wait. Issues it would start or comment on, issues with
-   a `blocked` or `discussion` conversation under way, issues that mention an issue or PR
+   for is done. Inputs over 60,000 bytes go directly to the LLM.
+   When there is maintainer input, Jev also checks for an explicit postponement
+   and whether it still applies. Both answers must agree on an active hold and
+   each meet the higher of `min_confidence` and 0.8. Older unanswered questions
+   get this check on reassessment without repeating the question.
+
+   Otherwise Jev can confirm `followup`, `skip` or an existing dependency wait at
+   `min_confidence` (default 0.8). The LLM decides when a dependency wait begins.
+   Issues it would start or comment on, replies to recorded human waits, issues that mention an issue or PR
    closed or merged since their last assessment (the wait may be over, and the model tends
    to keep it), and large issues go on. A split part whose declared dependencies are
    all completed goes straight to the LLM even if its parent is still open or the
@@ -838,8 +850,8 @@ and it carries `ghwatch:deferred`. Issues without a milestone are triaged as usu
 the setting absent milestones do not matter. Moving an Issue to an active milestone, or
 adding its milestone to the list, makes it a triage candidate again. Triage is told each
 issue's milestone and which ones are active, so an issue put off to a milestone now active no
-longer waits for it; when the list changes, every issue is judged again by the LLM rather than
-kept as screening last judged it. This decides only what
+longer waits for it. When the list changes, the LLM reassesses eligible issues
+except those waiting on people. This decides only what
 starts: a task already running on an Issue goes on, whatever its milestone becomes.
 
 Triage asks whether an issue should be done before whether it can be. Proposals of
