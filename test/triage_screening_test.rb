@@ -108,7 +108,7 @@ class TriageScreeningTest < Minitest::Test
   end
 
   class Roles
-    attr_reader :calls, :contexts
+    attr_reader :calls, :contexts, :cwd
 
     def initialize(&decide)
       @decide = decide
@@ -117,6 +117,7 @@ class TriageScreeningTest < Minitest::Test
     end
 
     def run(role, context:, cwd:)
+      @cwd = cwd
       @contexts << context
       numbers = context.scan(/"number": (\d+)/).flatten.map(&:to_i).uniq
       @calls << numbers
@@ -151,6 +152,7 @@ class TriageScreeningTest < Minitest::Test
       "triage" => {"reassess_after" => "1d", "screening" => {"enabled" => true, "min_confidence" => 0.8}}
     ))
     @worktrees = Object.new
+    def @worktrees.prepare_triage = "/w/ghwatch-triage"
     def @worktrees.prepare(number) = ["ghwatch/issue-#{number}", "/w/#{number}"]
   end
 
@@ -173,6 +175,7 @@ class TriageScreeningTest < Minitest::Test
     triage(roles, client).run
     assert_equal [1, 2, 3], client.calls
     assert_equal [[2, 3]], roles.calls
+    assert_equal "/w/ghwatch-triage", roles.cwd
     assert_equal "settled by jev-1.13.0 screening", @state.assessment(1)[:reason]
 
     triage(roles, client).run
@@ -183,6 +186,17 @@ class TriageScreeningTest < Minitest::Test
     triage(roles, client).run
     assert_equal [1, 2, 3, 2], client.calls
     assert_equal [[2, 3], [2]], roles.calls
+  end
+
+  def test_unavailable_checkout_leaves_the_issue_for_the_next_poll
+    client = Client.new(1 => ["followup", 0.93], 2 => ["deferred", 0.5], 3 => ["skip", 0.99])
+    roles = Roles.new { |numbers| assessed(numbers) }
+    triage = triage(roles, client)
+    @worktrees.stub(:prepare_triage, nil) { triage.run }
+    assert_empty roles.calls
+    assert_nil @state.assessment(2)
+    triage.run
+    assert_equal [[2]], roles.calls
   end
 
   def test_deferred_issues_are_judged_again_after_a_merge_or_when_stale

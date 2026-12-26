@@ -292,10 +292,15 @@ also removes `issue-N` and `review-pr-N` directories that Git no longer knows an
 active task uses, left when a removal stopped halfway, under the same `.git` file check
 as above.
 
-A project's instructions may tell agents to make a worktree of their own, and an agent
-run from the repository root (the triage) then makes one each time. Worktrees that appear
-while such a run goes and are not ghwatch's own (`issue-N`, `review-pr-N`, `pr-N`) are
-removed, with a branch made with them, once no run from the root is still going. One is
+When issues need a triage agent, ghwatch fetches the default branch from `origin` and
+updates a dedicated detached worktree named `ghwatch-triage` under `project.worktree_root`.
+This leaves the user's checkout and local edits alone. If the fetch or checkout fails,
+ghwatch logs the problem and retries on a later poll. Unchanged assessments and issues
+settled by screening need no checkout.
+
+A project's instructions may tell agents to make a worktree of their own. Extra worktrees
+created during runs from the repository root or the triage checkout are removed with any
+branch made with them once those runs finish. ghwatch excludes its own worktrees. One is
 kept, with a warning, when a process works in it, when it has changes, or when its commit
 is on no remote branch, since it may then be a person's or hold work. Agents are told
 that human test instructions must not depend on files in these workspaces.

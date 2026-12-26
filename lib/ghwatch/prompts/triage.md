@@ -5,6 +5,8 @@ need a human, a maintainer's decision, a future dependency, or simple observatio
 full issue body and the provided discussion before deciding. Read the project's own
 instructions and specifications (for example AGENTS.md and the project's goals and
 architecture documents) to judge whether a request fits the project.
+This directory is a dedicated checkout of the fetched default branch. Inspect it in
+place. Leave it unchanged and do not create another worktree.
 
 Only maintainers can settle decisions. Each issue and comment says whether its author is a
 maintainer (authorIsMaintainer). Respect explicit maintainer decisions already recorded in

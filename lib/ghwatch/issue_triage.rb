@@ -7,7 +7,6 @@ module Ghwatch
     START_STATUSES = %w[ready split].freeze
     def initialize(project:, config:, state:, github:, roles:, worktrees:, context_builder:, log: Log.new, screening: nil,
       categories: nil)
-      @project = project
       @config = config
       @state = state
       @github = github
@@ -71,7 +70,10 @@ module Ghwatch
           previous_assessments: changed.to_h { |issue| [issue["number"], previous[issue["number"]]] },
           categories: @categories&.list
         )
-        outcome = @roles.run("triage", context: context, cwd: @project.root)
+        workspace = @worktrees.prepare_triage
+        return unless workspace
+
+        outcome = @roles.run("triage", context: context, cwd: workspace)
         unless outcome.success?
           @not_before = outcome.respond_to?(:retry_at) ? outcome.retry_at : nil
           @log.warn("triage failed; will retry #{@not_before ? "at #{Time.at(@not_before)}, when a model is back" : "later"}")

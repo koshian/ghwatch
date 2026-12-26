@@ -35,6 +35,30 @@ module Ghwatch
       @project.root.join(@config.worktree_root, "issue-#{issue_number}")
     end
 
+    # The main checkout belongs to the user and can be on any revision.
+    # Reuse a detached checkout so each triage only writes the changed files.
+    def prepare_triage
+      path = triage_path
+      branch = @github.default_branch
+      ref = "refs/remotes/origin/#{branch}"
+      git("fetch", "--no-write-fetch-head", "origin", "+refs/heads/#{branch}:#{ref}")
+      if path.exist?
+        branches = worktree_branches
+        raise "expected a detached triage worktree at #{path}" unless branches&.key?(path.to_s) && branches[path.to_s].nil?
+        reason = agent_worktree_kept(path)
+        raise "cannot update #{path}: #{reason}" if reason
+
+        git("-C", path.to_s, "checkout", "--no-overwrite-ignore", "--detach", ref)
+      else
+        FileUtils.mkdir_p(path.dirname)
+        git("worktree", "add", "--detach", path.to_s, ref)
+      end
+      path.to_s
+    rescue => e
+      @log.warn("could not prepare triage workspace; will retry: #{e.message}")
+      nil
+    end
+
     def prepare(issue_number)
       branch = branch_for(issue_number)
       path = path_for(issue_number)
@@ -444,14 +468,14 @@ module Ghwatch
     end
 
     # A project's instructions may tell agents to work in a worktree of their
-    # own, and an agent run from the repository root (the triage) makes one
-    # each time. Worktrees that appear during such runs and are not
+    # own, even during triage. Worktrees that appear during such runs and are not
     # ghwatch's are removed once none of those runs is still going, so one
     # still in use by another run stays. One is kept when a process works in
     # it, when it has changes, or when its commit is on no remote branch:
     # then it may be a person's, or work that would be lost.
     def watch_agent_run(cwd)
-      return yield unless Pathname(cwd.to_s).expand_path == @project.root.expand_path
+      directory = Pathname(cwd.to_s).expand_path
+      return yield unless directory == @project.root.expand_path || directory == triage_path
 
       before = worktree_branches
       GIT_LOCK.synchronize { @agent_runs += 1 }
@@ -607,8 +631,12 @@ module Ghwatch
       end.to_h
     end
 
+    def triage_path
+      @project.root.join(@config.worktree_root, "ghwatch-triage").expand_path
+    end
+
     def own_worktree?(path)
-      inside_worktree_root?(Pathname(path)) && File.basename(path).match?(/\A(?:issue|review-pr|pr)-\d+\z/)
+      path == triage_path.to_s || (inside_worktree_root?(Pathname(path)) && File.basename(path).match?(/\A(?:issue|review-pr|pr)-\d+\z/))
     end
 
     def agent_worktree_kept(path)

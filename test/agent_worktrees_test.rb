@@ -21,7 +21,7 @@ class AgentWorktreesTest < Minitest::Test
     git("fetch", "-q", "origin")
     @manager = Ghwatch::WorktreeManager.new(
       project: Ghwatch::Project.new(root: @root, git_dir: @root.join(".git")),
-      config: OpenStruct.new(worktree_root: ".worktrees"), github: nil,
+      config: OpenStruct.new(worktree_root: ".worktrees"), github: OpenStruct.new(default_branch: "main"),
       command: @command, log: Ghwatch::Log.new(StringIO.new), processes: @processes.to_s
     )
   end
@@ -42,6 +42,42 @@ class AgentWorktreesTest < Minitest::Test
   def add(name, *args)
     git("worktree", "add", "-q", *args, path(name).to_s, "origin/master")
     path(name)
+  end
+
+  def test_triage_follows_the_remote_default_without_changing_the_users_checkout
+    git("push", "origin", "HEAD:main")
+    original = git("rev-parse", "HEAD")
+    @root.join("notes").write("local draft")
+    workspace = Pathname(@manager.prepare_triage)
+    refute workspace.join("notes").exist?
+    assert_equal "HEAD", git("rev-parse", "--abbrev-ref", "HEAD", chdir: workspace).strip
+
+    upstream = add("upstream", "--detach")
+    upstream.join("HEADLESS.ja.md").write("guide")
+    git("add", "HEADLESS.ja.md", chdir: upstream)
+    git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-m", "Add guide", chdir: upstream)
+    git("push", File.join(@directory, "origin.git"), "HEAD:main", chdir: upstream)
+    assert_equal original, git("rev-parse", "origin/main")
+
+    assert_equal workspace.to_s, @manager.prepare_triage
+    assert_equal "guide", workspace.join("HEADLESS.ja.md").read
+    assert_equal original, git("rev-parse", "HEAD")
+    assert_equal "local draft", @root.join("notes").read
+    refute @root.join("HEADLESS.ja.md").exist?
+    @manager.watch_agent_run(workspace) { add("scratch", "--detach") }
+    refute path("scratch").exist?
+    assert workspace.exist?
+  end
+
+  def test_triage_skips_a_dirty_checkout_or_failed_fetch
+    git("push", "origin", "HEAD:main")
+    workspace = Pathname(@manager.prepare_triage)
+    workspace.join("notes").write("draft")
+    assert_nil @manager.prepare_triage
+    assert_equal "draft", workspace.join("notes").read
+    workspace.join("notes").delete
+    git("remote", "set-url", "origin", File.join(@directory, "missing.git"))
+    assert_nil @manager.prepare_triage
   end
 
   def test_what_an_agent_made_goes_once_it_is_done
