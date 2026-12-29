@@ -3,7 +3,7 @@
 require "time"
 
 module Ghwatch
-  # The test builds a reviewer started for a person, as GitHub Actions runs:
+  # The test builds a reviewer selected for a person, as GitHub Actions runs:
   # how long to wait before looking, whether they are done, and links to what
   # they built. Failures are not analysed here; the reviewer reads them.
   class TestBuilds
@@ -23,17 +23,22 @@ module Ghwatch
       @clock = clock
     end
 
-    # When to look first and when to give up, from how long the runs'
-    # workflows usually take, queueing included. Both count from when the
-    # runs started, not from now: the reviewer may have worked on for a
-    # while after starting them.
+    # Keep completed builds for their links. Only outstanding builds set
+    # the wait, each from its own start time, queueing included.
     def plan(run_ids)
-      runs = run_ids.map { |id| @github.workflow_run(id) }
-      wait = runs.filter_map { |run| usual_seconds(run) }.max || DEFAULT_WAIT
+      run_ids = run_ids.uniq
       now = @clock.call
-      started = [runs.filter_map { |run| created_at(run) }.min || now, now].min
-      {"runs" => run_ids, "check_at" => [started + wait, now].max,
-       "deadline" => started + [wait * DEADLINE_FACTOR, MIN_DEADLINE].max}
+      check_at = deadline = now
+      run_ids.each do |id|
+        run = @github.workflow_run(id)
+        next if run["status"] == "completed"
+
+        started = [created_at(run) || now, now].min
+        wait = usual_seconds(run) || DEFAULT_WAIT
+        check_at = [check_at, started + wait].max
+        deadline = [deadline, started + wait * DEADLINE_FACTOR, started + MIN_DEADLINE].max
+      end
+      {"runs" => run_ids, "check_at" => check_at, "deadline" => deadline}
     end
 
     def status(run_ids)

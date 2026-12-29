@@ -103,8 +103,8 @@ module Ghwatch
         Request human testing only for specific checks you cannot perform in this environment;
         explain what you tried and the remaining limitation. ghwatch posts the review on the PR
         and the request (reporter_message) on the source Issue, mentioning its reporter when
-        available. The request needs the test build link, artifact name, startup instructions,
-        exact steps and expected results, written for the reporter.
+        available. Give the reporter exact steps and expected results. For a test build,
+        name the artifacts they need and explain how to start each one.
         If there is no source Issue, the request and reply belong on the PR instead.
         If a check requires a person to install a system package, return waiting_for_human_input
         with the exact apt package names, their purpose, observed errors, a copyable install
@@ -132,13 +132,12 @@ module Ghwatch
           end}
         You may start the project's CI or test-build workflows for this PR commit yourself,
         for example with gh workflow run on the PR branch; that is not a source change. When
-        human testing needs a test build, first check for a matching run for this commit
-        and platform, especially after a connection error. Reuse a queued or running build,
-        or a successful build with the required artifacts. Start one only if none fits. Put its
-        run id in test_build_runs and return without waiting. ghwatch
-        waits for the build and posts your request once it is built, with links to the run
-        and its artifacts; if it fails, the PR comes back to you. Do not return
-        changes_requested for a missing build.
+        human testing needs builds, check this commit for each required product and
+        platform, especially after a connection error. Reuse queued or running builds and
+        successful ones with unexpired artifacts. Start only missing builds. Return all
+        required Actions run IDs in test_build_runs, including reused successes, without
+        waiting. ghwatch adds the download links when all builds succeed and returns the
+        PR to you on failure. Do not return changes_requested for a missing build.
         #{test_build_failure(task)}
         #{task.metadata["ci_feedback"]}
         Task state: #{task.state}
@@ -352,8 +351,8 @@ module Ghwatch
       return "" unless reason
 
       "The test build for your last request did not succeed: #{reason}. Read its logs: a cause in " \
-        "the code is changes_requested; a cause outside it (a runner or network failure) means starting " \
-        "the build again and returning the request with the new run in test_build_runs."
+        "the code is changes_requested. For a runner or network failure, retry only the affected builds " \
+        "and include both replacement and reused runs in test_build_runs."
     end
 
     def verification(task, pr)

@@ -174,10 +174,13 @@ class ReworkHistoryTest < Minitest::Test
     assert_includes contract, "start or rebuild the test build"
   end
 
-  def test_reviewers_wait_for_the_test_build_they_start
-    contract = Ghwatch::Result.contract_for("reviewer")
-    assert_includes contract, "Never\ncancel a run you have not seen fail"
-    assert_includes contract, "never write that a build will follow later"
+  def test_reviewers_include_reused_builds_in_the_download_list
+    %w[reviewer deep_reviewer].each do |role|
+      contract = Ghwatch::Result.contract_for(role).split.join(" ")
+      assert_includes contract, "every required Actions run ID once in test_build_runs, including already successful runs"
+      assert_includes contract, "Never cancel a run you have not seen fail"
+      assert_includes contract, "Never write that a build will follow later"
+    end
   end
 
   def test_a_check_left_for_a_person_is_not_listed_as_blocking_and_measurements_wait_for_the_code

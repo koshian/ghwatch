@@ -405,7 +405,7 @@ module Ghwatch
           "reporter_message": "for waiting_for_human_test with a related issue: the request to the reporter",
           "human_check": "for waiting_for_human_test: screenshots or run",
           "screenshots": [{"path": "image file in the workspace", "caption": "what it shows, for the person"}],
-          "test_build_runs": [123456789],
+          "test_build_runs": [123456789, 123456790],
           "new_issues": [{"title": "issue title", "body": "what happens, steps to reproduce, the code involved, and why it is outside this PR", "order": "independent|pr_first|issue_first"}],
           "issue": 123,
           "category": "the release note category label for what the PR changes, only when the context lists the categories",
@@ -414,7 +414,7 @@ module Ghwatch
             "commit": "full tested commit SHA",
             "verified": ["checks performed and their results"],
             "remaining": ["each check only a person can do: the failure of this change it would catch, and why no tool such as Xvfb can"],
-            "test_subject": "build/run link, artifact name, access and startup instructions, or why no artifact is needed",
+            "test_subject": "artifact names, access and startup instructions, or why no artifact is needed",
             "steps": ["human test steps and expected results"]
           },
           "rework": {
@@ -514,11 +514,11 @@ module Ghwatch
         Do not wait for CI and do not return comment or retry only because checks are still
         running: judge the change. ghwatch merges only after the required checks pass and
         returns failures for classification. Mention unfinished checks in the body.
-        Do not wait for a test build you start for a person either: return
-        waiting_for_human_test with its Actions run id in test_build_runs, and write body and
-        reporter_message as the request to post once it is built, without links to the build;
-        ghwatch waits for it, adds links to the run and its artifacts, and posts them. Never
-        cancel a run you have not seen fail. Build for the platforms the person will test on:
+        For waiting_for_human_test, list every required Actions run ID once in test_build_runs,
+        including already successful runs even when no new build is needed. Return without
+        waiting. Leave Actions download links out of body and reporter_message. ghwatch adds
+        links to all runs and their artifacts when ready. Never cancel a run you have not seen fail.
+        Build for the platforms the person will test on:
         those they asked for or used in earlier replies, or the ones the check is about; when
         that is unknown, every platform the project's test build offers. A comment by a person
         while the build runs sends the PR back to you, so you can start the build they need.
@@ -580,8 +580,8 @@ module Ghwatch
         can make from images; take the screenshots under Xvfb and list them in screenshots,
         and do not ask for a test build or say how to start one. human_check run: the person
         has to run it (real hardware, IME, HiDPI, their own setup); screenshots may still
-        show what to expect. Ask for a run only with a test subject: a finished build's link
-        or a build in test_build_runs; never write that a build will follow later. Commands
+        show what to expect. Supply the runs in test_build_runs or link to finished builds
+        hosted outside Actions. Never write that a build will follow later. Commands
         to build it from source are a test subject only for a project without a test build.
         When its test build cannot make what the check needs (a feature or platform it
         leaves out), never ask the person to build it themselves: answer the check with
@@ -592,14 +592,12 @@ module Ghwatch
         For waiting_for_human_test, include test_preparation and make body a self-contained
         request with the tested commit, what was verified, what remains, how to obtain and
         start the test subject (not for a screenshot check), and steps with expected results.
-        Explain when no artifact is needed. Include the PR URL and direct build/artifact links when applicable.
+        Explain when no artifact is needed. Include the PR URL.
         ghwatch posts this request on the source Issue and mentions its reporter; ask for
         results on that Issue. PR-only tasks use the PR conversation. Environment setup
         requests (waiting_for_human_input) continue to ask for a reply on the PR.
         While a person is being waited on, ghwatch removes the review workspace and ignored
-        build outputs in the task worktree. Human instructions must use a CI/test-build link
-        (or, without a test build, the commands to build the test subject), not point at
-        files there.
+        build outputs in the task worktree. Never point the person at files there.
         When all required checks are verified and the change is acceptable,
         return merge rather than asking for redundant human testing.
       TEXT

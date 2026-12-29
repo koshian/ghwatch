@@ -17,7 +17,7 @@ class TestBuildTest < Minitest::Test
       @comments = []
       @runs = {}
       @history = []
-      @artifacts = []
+      @artifacts = {}
     end
 
     def repo_name = "o/r"
@@ -30,7 +30,7 @@ class TestBuildTest < Minitest::Test
 
     def successful_workflow_runs(workflow_id, limit:) = @history
 
-    def run_artifacts(id) = @artifacts
+    def run_artifacts(id) = @artifacts.fetch(id, [])
   end
 
   class HumanChannel
@@ -72,9 +72,9 @@ class TestBuildTest < Minitest::Test
     @task.state = "waiting_for_review"
   end
 
-  def review
+  def review(runs = [42])
     data = {"status" => "waiting_for_human_test", "body" => "Please try SCRAM.", "reporter_message" => "Please try SCRAM on IRCnet.",
-            "human_check" => "run", "test_build_runs" => [42]}
+            "human_check" => "run", "test_build_runs" => runs}
     @reviewer.send(:apply_result, @task, {"headRefOid" => "h"}, OpenStruct.new(data: data, signature: "codex"))
     @state.save_task(@task)
   end
@@ -138,7 +138,7 @@ class TestBuildTest < Minitest::Test
 
     @now += Ghwatch::TestBuildWatcher::POLL
     @github.runs[42].merge!("status" => "completed", "conclusion" => "success")
-    @github.artifacts = [{"id" => 9, "name" => "cayenchat-test-e8cf171-linux-x86_64-isolated.deb"}]
+    @github.artifacts[42] = [{"id" => 9, "name" => "cayenchat-test-e8cf171-linux-x86_64-isolated.deb"}]
     @watcher.check_due
 
     task = @state.task(@task.id)
@@ -151,6 +151,46 @@ class TestBuildTest < Minitest::Test
     assert_includes body, "- [Test Build e8cf171 (linux-x86_64)](https://github.com/o/r/actions/runs/42)\n" \
       "  - [cayenchat-test-e8cf171-linux-x86_64-isolated.deb](https://github.com/o/r/actions/runs/42/artifacts/9)"
     assert_includes @github.comments.last.last, "Please try SCRAM.\n\n**Test build**"
+  end
+
+  def test_a_reused_build_contributes_downloads_without_shortening_the_new_builds_wait
+    @github.runs[41] = @github.runs[42].merge("id" => 41, "status" => "completed", "conclusion" => "success",
+      "created_at" => Time.at(@now - 3600).utc.iso8601, "html_url" => "https://github.com/o/r/actions/runs/41")
+    @github.artifacts[41] = [{"id" => 8, "name" => "CayenChat"}, {"id" => 7, "name" => "expired", "expired" => true}]
+    @github.artifacts[42] = [{"id" => 9, "name" => "Cayenslate"}]
+    review([41, 42, 41])
+    @now += 5 * 60
+    @watcher.check_due
+    assert_equal "waiting_for_test_build", @task.state
+    assert_empty @human.asked
+    assert_empty @github.comments
+
+    @github.runs[42].merge!("status" => "completed", "conclusion" => "success")
+    @now += Ghwatch::TestBuildWatcher::POLL
+    @watcher.check_due
+    [@human.asked.last.last, @github.comments.last.last].each do |body|
+      assert_equal 1, body.scan("[CayenChat](https://github.com/o/r/actions/runs/41/artifacts/8)").size
+      assert_equal 1, body.scan("[Cayenslate](https://github.com/o/r/actions/runs/42/artifacts/9)").size
+      refute_includes body, "expired"
+    end
+  end
+
+  def test_each_outstanding_build_has_time_to_finish_from_its_own_start
+    @github.runs[41] = @github.runs[42].merge("id" => 41, "status" => "in_progress",
+      "created_at" => Time.at(@now - 20 * 60).utc.iso8601)
+    @github.runs[42]["created_at"] = Time.at(@now).utc.iso8601
+    plan = @test_builds.plan([41, 42])
+    assert_equal @now + 5 * 60, plan["check_at"]
+    assert_equal @now + 30 * 60, plan["deadline"]
+  end
+
+  def test_already_successful_builds_are_announced_on_the_next_poll
+    @github.runs[42].merge!("status" => "completed", "conclusion" => "success")
+    @github.artifacts[42] = [{"id" => 9, "name" => "Cayenslate"}]
+    review
+    @watcher.check_due
+    assert_equal "waiting_for_human_test", @task.state
+    assert_includes @human.asked.last.last, "[Cayenslate](https://github.com/o/r/actions/runs/42/artifacts/9)"
   end
 
   def test_the_wait_counts_from_when_the_build_started

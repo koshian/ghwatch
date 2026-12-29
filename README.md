@@ -684,16 +684,17 @@ Reviewers start test builds only for a person's check or for measurements the is
 earlier round's numbers when nothing since changes what is built. A check left for a person is
 reported under its own heading, not as a blocking finding.
 
-A reviewer that needs a person to run a test build starts it and does not wait for it: it
-returns the request with the build's Actions run ids, and the task waits in
-`waiting_for_test_build`. A thread of its own looks at those runs, so it is not held up by an
-agent running meanwhile. The first look comes once the workflow's usual time (the median of
-its last ten successful runs, queueing included; five minutes when there are none) has passed
-since the build started, then
-every 30 seconds. When the build succeeds, ghwatch posts the reviewer's request with links to
-the run and its artifacts. When it fails, or runs three times its usual time (at least 30
-minutes), the PR goes back to the reviewer, which reads why. A push or a person's comment in
-the meantime ends the wait and the PR is reviewed again.
+For a human test, reviewers return every required Actions run ID in `test_build_runs`,
+including successful builds they reuse. They start only missing builds. The task waits in
+`waiting_for_test_build` while a separate thread checks the runs. Once all succeed, ghwatch
+adds links to every run and its unexpired artifacts to both the PR and issue requests.
+
+Only unfinished runs set the wait. The thread checks at the latest expected finish time,
+then every 30 seconds. If all runs are complete, the next poll picks them up. Each estimate
+uses the workflow's median duration over its last ten successes, including queueing, or five
+minutes without history. Each run allows three times that duration, at least 30 minutes,
+from its start. A failure or a wait past the latest deadline sends the PR back to review.
+A push or a person's comment also ends the wait and triggers another review.
 
 Every review pass completes the code review, even when pending CI or test preparation
 already blocks merge, and reports all blocking problems together. Re-reviews first check
@@ -1054,7 +1055,7 @@ ghwatch retries the task after `retry_after` up to twice before posting the ques
 The count survives restarts. The same limit applies to route errors when merging
 a PR or updating its branch to enable final checks. Each retry checks the current
 PR first. Reviewers check for a matching test build on the same
-commit and platform before dispatching another one.
+commit for each required product and platform before dispatching another one.
 
 The finalizer refreshes these results after merge and sees earlier human test results.
 A failed workflow can still contain a successful job that resolves the issue.
