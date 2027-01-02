@@ -602,7 +602,7 @@ module Ghwatch
       # Someone else's PR: its author makes the changes. The review is not
       # repeated for this head until they push or comment.
       def leave_to_author(task, pull_request, role)
-        remember_comment(task, pull_request)
+        remember_comment(task, pull_request, author_changes: true)
         decide(task, role, "author_changes")
       end
 
@@ -794,9 +794,10 @@ module Ghwatch
         true
       end
 
-      def remember_comment(task, pull_request)
+      def remember_comment(task, pull_request, author_changes: false)
         snapshot = TaskSnapshot.capture(task: task, github: @github)
         task.metadata["commented_review"] = {
+          "author_changes" => author_changes,
           "head" => pull_request["headRefOid"],
           "review" => snapshot.review_signature,
           "pr" => snapshot.pull_request_signature

@@ -50,6 +50,7 @@ module Ghwatch
       observed = {"comment_id" => latest}
       if pull_request
         observed["head"] = pull_request["headRefOid"]
+        update_author_wait(task, snapshot)
         observed["conflict"] = conflicting?(pull_request)
         observed["failed"] = failed_checks(pull_request)
       end
@@ -57,6 +58,19 @@ module Ghwatch
     end
 
     private
+
+    def update_author_wait(task, snapshot)
+      last = task.metadata["commented_review"]
+      return unless last && task.metadata["review_only"]
+
+      if last["head"] != snapshot.pull_request["headRefOid"] || last["review"] != snapshot.review_signature
+        last["author_changes"] = false
+      elsif !last.key?("author_changes")
+        # Reviews recorded before we distinguished requests from ordinary comments.
+        body = Array(snapshot.pull_request["comments"]).last&.dig("body").to_s
+        last["author_changes"] = body.include?("#{Github::MARKER_PREFIX}changes-requested:")
+      end
+    end
 
     def pull_request_events(task, pull_request, observed, events)
       if pull_request["mergedAt"]

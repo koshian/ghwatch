@@ -3,7 +3,7 @@
 module Ghwatch
   class StatusLabels
     STATES = ([Task::SPLITTING, Task::SPLIT_WAIT] + Task::WORKER_STATES + Task::REVIEW_STATES + Task::HUMAN_STATES + ["finalizing", "done"]).freeze
-    LABELS = STATES.to_h { |state| [state, "ghwatch:#{state.tr("_", "-")}"] }.freeze
+    LABELS = (STATES + ["waiting_for_author"]).to_h { |state| [state, "ghwatch:#{state.tr("_", "-")}"] }.freeze
     # The label a PR carries for each task state, from the same set as issues.
     # Merged or closed PRs (finalizing, done) carry none.
     PR_STATES = {
@@ -11,6 +11,7 @@ module Ghwatch
       "continuing" => "changes_requested",
       "changes_requested" => "changes_requested",
       "waiting_for_review" => "waiting_for_review",
+      "waiting_for_author" => "waiting_for_author",
       "waiting_for_dependency" => "waiting_for_dependency",
       Task::SPLIT_WAIT => Task::SPLIT_WAIT,
       "waiting_for_test_build" => "waiting_for_test_build",
@@ -139,7 +140,7 @@ module Ghwatch
     def issue_label(number)
       tasks = @state.tasks.select { |task| task.issue_number == number }
       active = tasks.reverse.find { |task| !task.done? }
-      return task_label(active.state) if active
+      return task_label(active.display_state) if active
       return [nil] if @handed_off[number]
       return TRIAGE_LABELS["deferred"] if @later[number]
 
@@ -165,7 +166,7 @@ module Ghwatch
       return unless task.pr_number
 
       active = @state.tasks.reverse.find { |candidate| candidate.pr_number == task.pr_number && !candidate.done? }
-      label_pull_request(task.pr_number, PR_STATES[(active || task).state], current: current)
+      label_pull_request(task.pr_number, PR_STATES[(active || task).display_state], current: current)
     end
 
     def label_pull_request(number, status, current: nil)
@@ -186,7 +187,7 @@ module Ghwatch
     end
 
     def color_for(state)
-      return "d876e3" if Task::HUMAN_STATES.include?(state)
+      return "d876e3" if Task::HUMAN_STATES.include?(state) || state == "waiting_for_author"
       return "0e8a16" if state == "done"
 
       "1d76db"

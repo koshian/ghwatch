@@ -29,7 +29,7 @@ module Ghwatch
         subject = task.issue_number ? "##{task.issue_number}" : "PR ##{task.pr_number}"
         pr = task.pr_number ? " PR ##{task.pr_number}" : ""
         retry_text = task.retry_at ? " retry=#{Time.at(task.retry_at).iso8601}" : ""
-        @io.puts(format("%-10s %-24s%s%s", subject, task.state, pr, retry_text))
+        @io.puts(format("%-10s %-24s%s%s", subject, task.display_state, pr, retry_text))
         next if task.done?
 
         @io.puts("           error: #{task.last_error.lines.first.strip}") if task.last_error

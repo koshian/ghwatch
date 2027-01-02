@@ -162,6 +162,17 @@ class StatusLabelsTest < Minitest::Test
       external = Ghwatch::Task.for_pr(8)
       state.save_task(external)
       assert_equal [[8, "ghwatch:waiting-for-review"]], github.calls
+      external.metadata["review_only"] = true
+      external.metadata["commented_review"] = {"author_changes" => false}
+      state.save_task(external)
+      assert_equal [[8, "ghwatch:waiting-for-review"]], github.calls
+      external.metadata["commented_review"]["author_changes"] = true
+      state.save_task(external)
+      assert_equal [8, "ghwatch:waiting-for-author"], github.calls.last
+      assert_includes Ghwatch::StatusLabels::MANAGED, "ghwatch:waiting-for-author"
+      external.metadata.delete("commented_review")
+      state.save_task(external)
+      assert_equal [8, "ghwatch:waiting-for-review"], github.calls.last
 
       task = Ghwatch::Task.for_issue(7, branch: "issue-7", worktree: nil)
       state.save_task(task)

@@ -102,6 +102,13 @@ module Ghwatch
       REVIEW_STATES.include?(state)
     end
 
+    # Keep polling the PR on the review lane while the author has the next move.
+    def display_state
+      return "waiting_for_author" if state == "waiting_for_review" && metadata["review_only"] && metadata.dig("commented_review", "author_changes")
+
+      state
+    end
+
     def waiting_for_human?
       HUMAN_STATES.include?(state)
     end

@@ -149,6 +149,10 @@ By default ghwatch reflects each task's state on its source Issue using a single
 label, for example `ghwatch:implementing`, `ghwatch:changes-requested`,
 `ghwatch:waiting-for-review`, `ghwatch:ready-to-merge`, `ghwatch:finalizing`, or `ghwatch:done`.
 Human waits use `ghwatch:waiting-for-human-input` and `ghwatch:waiting-for-human-test`.
+When ghwatch requests changes on another author's PR, the label and
+`ghwatch status` show `ghwatch:waiting-for-author` and `waiting_for_author` respectively.
+The task stays on the review lane. A push or a reply resumes review without
+letting a worker change the author's branch.
 Other task states use the same names with underscores replaced by hyphens. `done` means
 the task completed; the Issue may remain open if more work is needed.
 

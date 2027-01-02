@@ -258,9 +258,30 @@ class ReviewWorkspaceTest < Minitest::Test
     end
     reviewer_with(worktrees, roles).run(@task)
     assert_equal "waiting_for_review", @task.state
+    assert_equal "waiting_for_author", @task.display_state
     refute @task.metadata.key?("rework_rounds"), "the author's changes are not ghwatch's rework rounds"
     assert_equal @github.pull_request_data["headRefOid"], @task.metadata.dig("commented_review", "head"),
       "the same head is not reviewed again until the author pushes or comments"
+  end
+
+  def test_author_wait_ends_on_a_push_or_a_reply_even_for_an_old_review
+    @task.metadata["review_only"] = true
+    observer = Ghwatch::Observer.new(github: @github, config: @config)
+    pr = @github.pull_request_data
+    pr["comments"] = [{"id" => 1, "body" => "<!-- ghwatch:changes-requested:abc -->"}]
+    snapshot = Ghwatch::TaskSnapshot.capture(task: @task, github: @github)
+    @task.metadata["commented_review"] = {"head" => pr["headRefOid"], "review" => snapshot.review_signature}
+    observer.record(@task, snapshot)
+    assert_equal "waiting_for_author", @task.display_state
+    pr["statusCheckRollup"] = []
+    observer.record(@task, Ghwatch::TaskSnapshot.capture(task: @task, github: @github))
+    assert_equal "waiting_for_author", @task.display_state
+    [{"headRefOid" => "new-head"}, {"comments" => [*pr["comments"], {"id" => 2, "body" => "Fixed"}]}].each do |change|
+      task = Ghwatch::Task.from_row(@task.to_row)
+      @github.pull_request_data = pr.merge(change)
+      observer.record(task, Ghwatch::TaskSnapshot.capture(task: task, github: @github))
+      assert_equal "waiting_for_review", task.display_state
+    end
   end
 
   def test_a_passed_test_of_the_reviewed_head_goes_to_merge_without_another_review
